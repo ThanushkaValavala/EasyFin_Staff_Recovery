@@ -6,7 +6,6 @@ import {
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
-import MapView, { Polyline, Marker } from 'react-native-maps';
 import { Ionicons } from '@expo/vector-icons';
 import { useAudioRecorder, AudioModule, createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { File, Paths } from 'expo-file-system';
@@ -14,7 +13,9 @@ import { apiUploadFile, apiPost, apiUploadFiles, apiGet, toFileUri } from '../ap
 import { formatDistance, formatDuration } from '../utils/geo';
 import { savePendingSession, copyRecordingToCache } from '../utils/offlineStore';
 import { checkHasNumbers } from '../utils/speedometerCheck';
-import { VOICE_NOTES_ENABLED } from '../config/features';
+import { VOICE_NOTES_ENABLED, ROUTE_SNAPSHOT_ENABLED } from '../config/features';
+
+const MapsModule = ROUTE_SNAPSHOT_ENABLED ? require('react-native-maps') : null;
 
 if (!Object.prototype.hasOwnProperty.call(File.prototype, 'type')) {
   Object.defineProperty(File.prototype, 'type', {
@@ -444,6 +445,7 @@ export default function CompleteScreen({ route, navigation }) {
   const mapRef = useRef(null);
 
   const takeRouteSnapshot = async () => {
+    if (!ROUTE_SNAPSHOT_ENABLED) return null;
     try {
       if (!mapRef.current) return null;
       const pts = Array.isArray(allPoints)
@@ -676,23 +678,25 @@ export default function CompleteScreen({ route, navigation }) {
 
     // ── Route Map Snapshot ──────────────────────────────────────────────────
     let routeSnapshotUri = null;
-    try {
-      routeSnapshotUri = await takeRouteSnapshot();
-    } catch (snapErr) {
-      console.warn('[CompleteScreen] Snapshot generation error:', snapErr.message);
-      routeSnapshotUri = null;
-    }
-
-    if (routeSnapshotUri) {
+    if (ROUTE_SNAPSHOT_ENABLED) {
       try {
-        await apiUploadFile(
-          `/recovery/sessions/${sessionId}/evidence`,
-          { kind: 'ROUTE' },
-          'photo',
-          routeSnapshotUri
-        );
-      } catch (uploadErr) {
-        console.warn('[CompleteScreen] Route snapshot upload error (will continue):', uploadErr.message);
+        routeSnapshotUri = await takeRouteSnapshot();
+      } catch (snapErr) {
+        console.warn('[CompleteScreen] Snapshot generation error:', snapErr.message);
+        routeSnapshotUri = null;
+      }
+
+      if (routeSnapshotUri) {
+        try {
+          await apiUploadFile(
+            `/recovery/sessions/${sessionId}/evidence`,
+            { kind: 'ROUTE' },
+            'photo',
+            routeSnapshotUri
+          );
+        } catch (uploadErr) {
+          console.warn('[CompleteScreen] Route snapshot upload error (will continue):', uploadErr.message);
+        }
       }
     }
 
@@ -876,7 +880,7 @@ export default function CompleteScreen({ route, navigation }) {
             endAccuracy: endAcc,
             startPhotoUri: toFileUri(startPhotoUri || session?.startPhotoUri) || null,
             endPhotoUri: needsEndPhoto ? (finalPhoto || null) : null,
-            routePhotoUri: routeSnapshotUri || null,
+            routePhotoUri: ROUTE_SNAPSHOT_ENABLED ? (routeSnapshotUri || null) : null,
             voiceUri: activeVoiceUri || null,
             voiceDurationSeconds: activeVoiceUri ? activeVoiceDuration : null,
             customerMet,
@@ -1193,45 +1197,47 @@ export default function CompleteScreen({ route, navigation }) {
           ) : null}
         </View>
 
-        {/* Hidden MapView for Route Map Snapshot */}
-        <View style={styles.hiddenMapContainer} pointerEvents="none">
-          <MapView
-            ref={mapRef}
-            style={styles.hiddenMap}
-            initialRegion={{
-              latitude: Number(startLocation?.latitude || (allPoints && allPoints[0]?.latitude) || 0),
-              longitude: Number(startLocation?.longitude || (allPoints && allPoints[0]?.longitude) || 0),
-              latitudeDelta: 0.05,
-              longitudeDelta: 0.05,
-            }}
-          >
-            {Array.isArray(allPoints) && allPoints.length > 1 ? (
-              <Polyline
-                coordinates={allPoints.map((p) => ({ latitude: Number(p.latitude), longitude: Number(p.longitude) }))}
-                strokeColor="#2563EB"
-                strokeWidth={4}
-              />
-            ) : null}
-            {(startLocation || (allPoints && allPoints[0])) ? (
-              <Marker
-                coordinate={{
-                  latitude: Number(startLocation?.latitude || allPoints[0].latitude),
-                  longitude: Number(startLocation?.longitude || allPoints[0].longitude),
-                }}
-                pinColor="green"
-              />
-            ) : null}
-            {(endLocation || (allPoints && allPoints[allPoints.length - 1])) ? (
-              <Marker
-                coordinate={{
-                  latitude: Number(endLocation?.latitude || allPoints[allPoints.length - 1].latitude),
-                  longitude: Number(endLocation?.longitude || allPoints[allPoints.length - 1].longitude),
-                }}
-                pinColor="red"
-              />
-            ) : null}
-          </MapView>
-        </View>
+        {/* Hidden Map View for Route Map Snapshot (gated by ROUTE_SNAPSHOT_ENABLED) */}
+        {ROUTE_SNAPSHOT_ENABLED && MapsModule ? (
+          <View style={styles.hiddenMapContainer} pointerEvents="none">
+            <MapsModule.default
+              ref={mapRef}
+              style={styles.hiddenMap}
+              initialRegion={{
+                latitude: Number(startLocation?.latitude || (allPoints && allPoints[0]?.latitude) || 0),
+                longitude: Number(startLocation?.longitude || (allPoints && allPoints[0]?.longitude) || 0),
+                latitudeDelta: 0.05,
+                longitudeDelta: 0.05,
+              }}
+            >
+              {Array.isArray(allPoints) && allPoints.length > 1 && MapsModule.Polyline ? (
+                <MapsModule.Polyline
+                  coordinates={allPoints.map((p) => ({ latitude: Number(p.latitude), longitude: Number(p.longitude) }))}
+                  strokeColor="#2563EB"
+                  strokeWidth={4}
+                />
+              ) : null}
+              {(startLocation || (allPoints && allPoints[0])) && MapsModule.Marker ? (
+                <MapsModule.Marker
+                  coordinate={{
+                    latitude: Number(startLocation?.latitude || allPoints[0].latitude),
+                    longitude: Number(startLocation?.longitude || allPoints[0].longitude),
+                  }}
+                  pinColor="green"
+                />
+              ) : null}
+              {(endLocation || (allPoints && allPoints[allPoints.length - 1])) && MapsModule.Marker ? (
+                <MapsModule.Marker
+                  coordinate={{
+                    latitude: Number(endLocation?.latitude || allPoints[allPoints.length - 1].latitude),
+                    longitude: Number(endLocation?.longitude || allPoints[allPoints.length - 1].longitude),
+                  }}
+                  pinColor="red"
+                />
+              ) : null}
+            </MapsModule.default>
+          </View>
+        ) : null}
       </ScrollView>
     </KeyboardAvoidingView>
   );
