@@ -271,21 +271,30 @@ describe('Places Locality Search & Strict Locality Filtering', () => {
     });
 
     test('Server rate limit returns 429 when exceeded', async () => {
-      const req = { query: { q: 'Kaikondrahalli' }, ip: '192.168.1.100' };
-      // 3 requests allowed per window (1000ms)
-      const res1 = mockRes();
-      const res2 = mockRes();
-      const res3 = mockRes();
-      const res4 = mockRes();
+      const originalProvider = placesController.provider;
+      placesController.provider = async () => ({ features: [] });
 
-      await placesController.searchPlaces(req, res1);
-      await placesController.searchPlaces(req, res2);
-      await placesController.searchPlaces(req, res3);
-      await placesController.searchPlaces(req, res4);
+      try {
+        const req = { query: { q: 'Kaikondrahalli' }, ip: '192.168.1.100' };
+        // 3 requests allowed per window (1000ms)
+        const res1 = mockRes();
+        const res2 = mockRes();
+        const res3 = mockRes();
+        const res4 = mockRes();
 
-      assert.strictEqual(res4.statusCode, 429);
-      assert.strictEqual(res4.body.success, false);
-      assert.ok(res4.body.message.includes('Too many requests'));
+        await Promise.all([
+          placesController.searchPlaces(req, res1),
+          placesController.searchPlaces(req, res2),
+          placesController.searchPlaces(req, res3),
+          placesController.searchPlaces(req, res4),
+        ]);
+
+        assert.strictEqual(res4.statusCode, 429);
+        assert.strictEqual(res4.body.success, false);
+        assert.ok(res4.body.message.includes('Too many requests'));
+      } finally {
+        placesController.provider = originalProvider;
+      }
     });
   });
 });

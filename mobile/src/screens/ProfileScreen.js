@@ -25,6 +25,15 @@ const fmtVoiceDuration = (s) => {
 
 export const memoryAddressCache = new Map();
 
+export function cleanDivisionLabel(addr) {
+  if (!addr || typeof addr !== 'string') return addr;
+  return addr
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => !part.toLowerCase().includes('division'))
+    .join(', ');
+}
+
 export async function resolveAddress(lat, lng, sessionId, type) {
   if (
     lat == null || lng == null ||
@@ -652,8 +661,8 @@ function SessionCard({ session }) {
     return () => { active = false; };
   }, [session.startAddress, session.endAddress, session.startLocation, session.endLocation, session.sessionId]);
 
-  const displayStart = (session.startAddress && session.startAddress.trim()) || lazyStartAddress || 'Address unavailable';
-  const displayEnd = (session.endAddress && session.endAddress.trim()) || lazyEndAddress || 'Address unavailable';
+  const displayStart = cleanDivisionLabel((session.startAddress && session.startAddress.trim()) || lazyStartAddress || 'Address unavailable');
+  const displayEnd = cleanDivisionLabel((session.endAddress && session.endAddress.trim()) || lazyEndAddress || 'Address unavailable');
 
   return (
     <View style={[styles.sessionCard, isPending && styles.sessionCardPending]}>
@@ -1346,38 +1355,6 @@ export default function ProfileScreen({ navigation }) {
           </View>
         )}
       </View>
-
-      {/* ── COMPLETED RECOVERY HISTORY ─────────────────────────────────── */}
-      <View style={styles.historyHeaderRow}>
-        <Text style={styles.historySectionTitle}>Completed Recovery History</Text>
-        <Text style={styles.historyCountText}>
-          {activeFilterCount > 0
-            ? `${filteredSessions.length} of ${allSessions.length}`
-            : `${allSessions.length} Total`}
-        </Text>
-      </View>
-
-      {allSessions.length === 0 ? (
-        <View style={styles.emptyCard}>
-          <Ionicons name="time-outline" size={38} color="#94A3B8" />
-          <Text style={styles.emptyTitle}>No Completed Recoveries Yet</Text>
-          <Text style={styles.emptySub}>Recoveries you complete will appear here with NLP summaries.</Text>
-        </View>
-      ) : filteredSessions.length === 0 ? (
-        <View style={styles.emptyCard}>
-          <Ionicons name="search-outline" size={38} color="#94A3B8" />
-          <Text style={styles.emptyTitle}>No matching recoveries found</Text>
-          <Text style={styles.emptySub}>Try adjusting or clearing your filters to see more recoveries.</Text>
-          <TouchableOpacity style={[styles.clearBtn, { marginTop: 12, alignSelf: 'center' }]} onPress={handleClear} activeOpacity={0.7}>
-            <Ionicons name="close-circle-outline" size={14} color="#2563EB" style={{ marginRight: 4 }} />
-            <Text style={[styles.clearBtnText, { color: '#2563EB' }]}>Clear filters</Text>
-          </TouchableOpacity>
-        </View>
-      ) : (
-        filteredSessions.map((session, idx) => (
-          <SessionCard key={session._id || session.sessionId || session.deviceSessionId || idx} session={session} />
-        ))
-      )}
     </ScrollView>
   );
 }

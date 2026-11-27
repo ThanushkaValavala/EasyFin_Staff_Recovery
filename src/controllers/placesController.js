@@ -287,6 +287,53 @@ function formatFeature(feature, typedLocality) {
   };
 }
 
+function scoreFeature(feature, typedLocality, query) {
+  const p = feature.properties || {};
+  const normQuery = normalizeLocality(query);
+  const normLoc = normalizeLocality(typedLocality);
+
+  const normName = normalizeLocality(p.name || '');
+  const normQuarter = normalizeLocality(p.quarter || '');
+  const normSuburb = normalizeLocality(p.suburb || '');
+  const normNeighbourhood = normalizeLocality(p.neighbourhood || '');
+
+  let score = 0;
+
+  // 1. Exact match on the locality name itself (e.g. name === "Kaikondrahalli")
+  if (normName === normLoc || normName === normQuery) {
+    score += 1000;
+  }
+  // 2. Name starts with the query/locality (e.g. "Kaikondrahalli Lake")
+  else if (normName.startsWith(normLoc) || normName.startsWith(normQuery)) {
+    score += 800;
+  }
+  // 3. Name contains the query/locality
+  else if (normName.includes(normLoc) || normName.includes(normQuery)) {
+    score += 600;
+  }
+
+  // 4. Locality / quarter / suburb matches
+  if (normQuarter === normLoc || normSuburb === normLoc || normNeighbourhood === normLoc) {
+    score += 400;
+  } else if (normQuarter.startsWith(normLoc) || normSuburb.startsWith(normLoc)) {
+    score += 200;
+  }
+
+  // 5. Geographic preference for local metro area (Bengaluru / Bangalore)
+  const cityNorm = normalizeLocality(p.city || '');
+  if (cityNorm.includes('bengaluru') || cityNorm.includes('bangalore')) {
+    score += 100;
+  }
+
+  // 6. Result type preference
+  const type = p.result_type || '';
+  if (type === 'suburb' || type === 'locality' || type === 'quarter') {
+    score += 50;
+  }
+
+  return score;
+}
+
 const getProvider = () => exports.provider || provider;
 
 function photonSearch(query) {
@@ -359,22 +406,28 @@ exports.searchPlaces = async (req, res) => {
     const allCandidates = [...searchFeatures, ...bboxFeatures, ...(autoData?.features || [])];
     const matchedFeatures = allCandidates.filter((f) => matchesLocality(f, typedLocality));
 
-    // 4. Deduplicate
+    // Sort by relevance score (prioritize exact and partial name matches)
+    matchedFeatures.sort((a, b) => scoreFeature(b, typedLocality, query) - scoreFeature(a, typedLocality, query));
+
+    // 4. Deduplicate by formatted name and coordinates
     const seen = new Set();
-    const uniqueFeatures = [];
+    const uniqueResults = [];
     for (const f of matchedFeatures) {
-      const p = f.properties || {};
-      const lat = p.lat !== undefined && p.lat !== null ? Number(p.lat).toFixed(5) : '';
-      const lon = p.lon !== undefined && p.lon !== null ? Number(p.lon).toFixed(5) : '';
-      const key = `${(p.name || '').toLowerCase()}_${lat}_${lon}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        uniqueFeatures.push(f);
+      const formatted = formatFeature(f, typedLocality);
+      const nameKey = (formatted.name || '').toLowerCase().trim();
+      const lat = formatted.latitude != null ? Number(formatted.latitude).toFixed(4) : '';
+      const lon = formatted.longitude != null ? Number(formatted.longitude).toFixed(4) : '';
+      const coordKey = `${lat}_${lon}`;
+      const comboKey = `${nameKey}_${coordKey}`;
+      if (!seen.has(nameKey) && !seen.has(comboKey)) {
+        seen.add(nameKey);
+        seen.add(comboKey);
+        uniqueResults.push(formatted);
       }
     }
 
     // 5. Limit to 5 results
-    const results = uniqueFeatures.slice(0, 5).map((f) => formatFeature(f, typedLocality));
+    const results = uniqueResults.slice(0, 5);
 
     setCached(cacheKey, { results, typedLocality });
 
@@ -444,5 +497,6 @@ exports.normalizeLocality = normalizeLocality;
 exports.detectLocality = detectLocality;
 exports.matchesLocality = matchesLocality;
 exports.formatFeature = formatFeature;
+exports.scoreFeature = scoreFeature;
 exports._queryCache = queryCache;
 exports._agentRequests = agentRequests;

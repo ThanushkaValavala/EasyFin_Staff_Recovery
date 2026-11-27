@@ -6,7 +6,7 @@ import * as TaskManager from 'expo-task-manager';
 import { useKeepAwake } from 'expo-keep-awake';
 import { Ionicons } from '@expo/vector-icons';
 import { apiPost } from '../api';
-import { distanceMeters, formatDistance, formatDuration, getProfile, getAccurateLocation } from '../utils/geo';
+import { distanceMeters, formatDistance, formatDuration, getProfile, getAccurateLocation, isValidMovement } from '../utils/geo';
 
 const LOCATION_TASK_NAME = 'EASYFIN_BACKGROUND_LOCATION_TASK';
 
@@ -71,11 +71,13 @@ export default function ActiveRecoveryScreen({ route, navigation }) {
   const [latestAccuracy, setLatestAccuracy] = useState(null);
   const [isWeakGps, setIsWeakGps] = useState(false);
   const [hasStartedCounting, setHasStartedCounting] = useState(false);
+  const [gpsError, setGpsError] = useState(null);
   const [stopping, setStopping] = useState(false);
   const [mapReady, setMapReady] = useState(false);
 
   const pathRef = useRef([]);
   const metersRef = useRef(0);
+  const gpsErrorRef = useRef(null);
   const movingSecondsRef = useRef(0);
   const idleSecondsRef = useRef(0);
   const unknownSecondsRef = useRef(0);
@@ -156,8 +158,9 @@ export default function ActiveRecoveryScreen({ route, navigation }) {
       setLatestAccuracy(p.accuracy);
     }
 
-    // 1. Reject any point whose accuracy exceeds the profile's maxAcc
-    if (p.accuracy == null || p.accuracy > profile.maxAcc) {
+    // 1. Reject any point whose accuracy exceeds the profile's maxAcc (WALK mode allows up to 20m)
+    const maxAllowedAcc = effectiveMode === 'WALK' ? 20 : profile.maxAcc;
+    if (p.accuracy == null || p.accuracy > maxAllowedAcc) {
       setIsWeakGps(true);
       if (!hasStartedCountingRef.current) {
         consecutiveAcceptedRef.current = 0;
@@ -170,19 +173,20 @@ export default function ActiveRecoveryScreen({ route, navigation }) {
     setIsWeakGps(false);
     consecutiveAcceptedRef.current += 1;
 
-    // 2. Start counting only after 3 consecutive accepted points; until then show "Acquiring GPS"
+    // 2. Start counting once initial GPS fixes arrive (2 for WALK, 3 for other modes); until then show "Acquiring GPS"
+    const reqConsecutive = effectiveMode === 'WALK' ? 2 : 3;
     if (!hasStartedCountingRef.current) {
-      recentPointsRef.current = [...recentPointsRef.current, p].slice(-3);
-      if (consecutiveAcceptedRef.current < 3) {
+      recentPointsRef.current = [...recentPointsRef.current, p].slice(-reqConsecutive);
+      if (consecutiveAcceptedRef.current < reqConsecutive) {
         return;
       }
 
-      // 3 consecutive accepted points reached! Start counting
+      // Consecutive accepted points reached! Start counting
       hasStartedCountingRef.current = true;
       setHasStartedCounting(true);
 
       let initialAnchor = p;
-      if (profile.smooth) {
+      if (effectiveMode !== 'WALK' && profile.smooth) {
         const pts = recentPointsRef.current;
         const cnt = pts.length;
         const avgLat = pts.reduce((sum, pt) => sum + pt.latitude, 0) / cnt;
@@ -207,6 +211,31 @@ export default function ActiveRecoveryScreen({ route, navigation }) {
       return;
     }
 
+    // ── WALK Mode: Successive coordinate tracking using isValidMovement ────────
+    if (effectiveMode === 'WALK') {
+      const anchor = lastAcceptedPointRef.current || pathRef.current[pathRef.current.length - 1];
+      if (!anchor) return;
+
+      if (isValidMovement(anchor, p)) {
+        const dist = distanceMeters(anchor, p);
+        if (dist > 0) {
+          metersRef.current += dist;
+          pendingMetersRef.current += dist;
+          setMeters(metersRef.current);
+        }
+        const candidate = {
+          ...p,
+          pointId: p.pointId || ('PT_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8)),
+        };
+        pathRef.current = [...pathRef.current, candidate];
+        pendingRef.current.push(candidate);
+        lastAcceptedPointRef.current = p;
+        setPath([...pathRef.current]);
+      }
+      return;
+    }
+
+    // ── Non-WALK Modes (Bike, Car, Cycle, Other): Preserved Exactly ───────────
     // 3. If speed is known and below 0.5 m/s, add 0 and do not move the anchor
     const isSpeedKnown = p.speed !== null && p.speed !== undefined;
     if (isSpeedKnown && p.speed < 0.5) {
@@ -217,7 +246,7 @@ export default function ActiveRecoveryScreen({ route, navigation }) {
     const anchor = pathRef.current[pathRef.current.length - 1];
     if (!anchor) return;
 
-    // 4. WALK: use the 3-point average and count a segment only if distance > minSegment(accuracy) and distance/time < maxSpeed
+    // 4. Position method for non-walk modes
     if (profile.method === 'position') {
       const candidateBuffer = [...recentPointsRef.current, p].slice(-3);
       const cnt = candidateBuffer.length;
@@ -356,6 +385,9 @@ export default function ActiveRecoveryScreen({ route, navigation }) {
     (async () => {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
+        gpsErrorRef.current = 'PERMISSION_DENIED';
+        setGpsError('Location permission denied. GPS tracking is inactive.');
+        setIsWeakGps(true);
         Alert.alert('Location Permission Needed', 'Please allow GPS location access to track your recovery route.');
         return;
       }
@@ -481,6 +513,7 @@ export default function ActiveRecoveryScreen({ route, navigation }) {
     await flush();
     allowLeave.current = true;
     const exactDurationSeconds = (Date.now() - localStartMsRef.current) / 1000;
+    const trackingFailed = gpsErrorRef.current != null || (!hasStartedCountingRef.current && metersRef.current === 0);
     navigation.replace('Complete', {
       session: {
         ...(session || {}),
@@ -492,6 +525,7 @@ export default function ActiveRecoveryScreen({ route, navigation }) {
       },
       startTime: localStartIsoRef.current,
       distanceMeters: metersRef.current,
+      gpsTrackingFailed: trackingFailed,
       durationSeconds: exactDurationSeconds,
       movingSeconds: Math.round(movingSecondsRef.current),
       idleSeconds: Math.round(idleSecondsRef.current),
@@ -578,8 +612,13 @@ export default function ActiveRecoveryScreen({ route, navigation }) {
           </View>
         </View>
 
-        {/* While points are being rejected: Distance paused: weak GPS */}
-        {isWeakGps ? (
+        {/* While points are being rejected or permission denied: Distance paused: weak GPS */}
+        {gpsError ? (
+          <View style={styles.weakSignalBanner}>
+            <Ionicons name="warning" size={14} color="#DC2626" style={{ marginRight: 6 }} />
+            <Text style={styles.weakSignalText}>{gpsError}</Text>
+          </View>
+        ) : isWeakGps ? (
           <View style={styles.weakSignalBanner}>
             <Ionicons name="warning" size={14} color="#DC2626" style={{ marginRight: 6 }} />
             <Text style={styles.weakSignalText}>Distance paused: weak GPS</Text>

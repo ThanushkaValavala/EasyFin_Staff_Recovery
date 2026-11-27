@@ -575,10 +575,20 @@ exports.finishSession = async (req, res) => {
       session.unknownSeconds = Number(req.body.unknownSeconds);
     }
     if (req.body.startAddress !== undefined && req.body.startAddress !== null) {
-      session.startAddress = String(req.body.startAddress).trim().slice(0, 300);
+      const cleanStart = String(req.body.startAddress)
+        .split(',')
+        .map(s => s.trim())
+        .filter(s => !s.toLowerCase().includes('division'))
+        .join(', ');
+      session.startAddress = cleanStart.slice(0, 300);
     }
     if (req.body.endAddress !== undefined && req.body.endAddress !== null) {
-      session.endAddress = String(req.body.endAddress).trim().slice(0, 300);
+      const cleanEnd = String(req.body.endAddress)
+        .split(',')
+        .map(s => s.trim())
+        .filter(s => !s.toLowerCase().includes('division'))
+        .join(', ');
+      session.endAddress = cleanEnd.slice(0, 300);
     }
 
     if (voiceResult && voiceResult.voicePath) {
@@ -698,8 +708,29 @@ exports.finishSessionWalk = async (req, res) => {
 
     session.durationSeconds = Number(req.body.durationSeconds) ||
       Math.round((endTime.getTime() - new Date(session.startTime).getTime()) / 1000);
-    if (req.body.distanceMeters !== undefined) {
-      session.distanceMeters = Number(req.body.distanceMeters) || 0;
+    const incomingDist = Number(req.body.distanceMeters);
+    if (!isNaN(incomingDist) && incomingDist > 0) {
+      session.distanceMeters = incomingDist;
+    } else if (!session.distanceMeters || session.distanceMeters === 0) {
+      if (TrackingPoint) {
+        const pts = await TrackingPoint.find({ sessionId }).sort({ timestamp: 1 }).lean();
+        if (pts && pts.length > 1) {
+          let calcDist = 0;
+          for (let i = 1; i < pts.length; i++) {
+            const p1 = pts[i - 1];
+            const p2 = pts[i];
+            const R = 6371000;
+            const toRad = (d) => (d * Math.PI) / 180;
+            const dLat = toRad(p2.latitude - p1.latitude);
+            const dLon = toRad(p2.longitude - p1.longitude);
+            const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(p1.latitude)) * Math.cos(toRad(p2.latitude)) * Math.sin(dLon / 2) ** 2;
+            calcDist += 2 * R * Math.asin(Math.sqrt(h));
+          }
+          if (calcDist > 0) {
+            session.distanceMeters = Math.round(calcDist);
+          }
+        }
+      }
     }
     if (req.body.movingSeconds !== undefined && req.body.movingSeconds !== null && req.body.movingSeconds !== '') {
       session.movingSeconds = Number(req.body.movingSeconds);
@@ -711,10 +742,20 @@ exports.finishSessionWalk = async (req, res) => {
       session.unknownSeconds = Number(req.body.unknownSeconds);
     }
     if (req.body.startAddress !== undefined && req.body.startAddress !== null) {
-      session.startAddress = String(req.body.startAddress).trim().slice(0, 300);
+      const cleanStart = String(req.body.startAddress)
+        .split(',')
+        .map(s => s.trim())
+        .filter(s => !s.toLowerCase().includes('division'))
+        .join(', ');
+      session.startAddress = cleanStart.slice(0, 300);
     }
     if (req.body.endAddress !== undefined && req.body.endAddress !== null) {
-      session.endAddress = String(req.body.endAddress).trim().slice(0, 300);
+      const cleanEnd = String(req.body.endAddress)
+        .split(',')
+        .map(s => s.trim())
+        .filter(s => !s.toLowerCase().includes('division'))
+        .join(', ');
+      session.endAddress = cleanEnd.slice(0, 300);
     }
 
     if (voiceResult && voiceResult.voicePath) {

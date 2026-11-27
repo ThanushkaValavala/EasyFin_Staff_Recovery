@@ -53,16 +53,36 @@ function isNetworkError(e) {
   );
 }
 
+function formatGeocodedAddress(a) {
+  if (!a || typeof a !== 'object') return '';
+  const isDiv = (s) => !s || typeof s !== 'string' || s.toLowerCase().includes('division');
+
+  const street = (a.street && typeof a.street === 'string' && !isDiv(a.street)) ? a.street.trim() : '';
+  const name = (a.name && typeof a.name === 'string' && !isDiv(a.name) && a.name.trim() !== street) ? a.name.trim() : '';
+  const sublocality = (a.sublocality && typeof a.sublocality === 'string' && !isDiv(a.sublocality)) ? a.sublocality.trim()
+    : (a.district && typeof a.district === 'string' && !isDiv(a.district)) ? a.district.trim()
+    : (!isDiv(a.subregion) && a.subregion) ? a.subregion.trim() : '';
+  const city = (a.city && typeof a.city === 'string' && !isDiv(a.city)) ? a.city.trim() : '';
+  const region = (a.region && typeof a.region === 'string' && !isDiv(a.region)) ? a.region.trim() : '';
+  const postalCode = (a.postalCode && typeof a.postalCode === 'string' && /^[0-9a-zA-Z\s-]+$/.test(a.postalCode.trim())) ? a.postalCode.trim() : '';
+
+  const parts = [];
+  if (name) parts.push(name);
+  if (street && !parts.includes(street)) parts.push(street);
+  if (sublocality && !parts.includes(sublocality)) parts.push(sublocality);
+  if (city && !parts.includes(city)) parts.push(city);
+  if (region && !parts.includes(region)) parts.push(region);
+  if (postalCode && !parts.includes(postalCode)) parts.push(postalCode);
+
+  return parts.join(', ');
+}
+
 async function describe(p) {
   if (!p || typeof p.latitude !== 'number' || typeof p.longitude !== 'number') return '';
   try {
     const r = await Location.reverseGeocodeAsync({ latitude: p.latitude, longitude: p.longitude });
     if (r && r[0]) {
-      const a = r[0];
-      const cityOrSub = a.subregion || a.city || '';
-      const parts = [a.name, a.street, cityOrSub, a.region, a.postalCode].filter(Boolean);
-      const uniqueParts = parts.filter((part, idx) => parts.indexOf(part) === idx);
-      const text = uniqueParts.join(', ');
+      const text = formatGeocodedAddress(r[0]);
       if (text) return text;
     }
   } catch (e) {}
@@ -81,11 +101,7 @@ async function getReadableAddress(p) {
     });
     const r = await Promise.race([geocodePromise, timeoutPromise]);
     if (r && r[0]) {
-      const a = r[0];
-      const cityOrSub = a.subregion || a.city || '';
-      const parts = [a.name, a.street, cityOrSub].filter(Boolean);
-      const uniqueParts = parts.filter((part, idx) => parts.indexOf(part) === idx);
-      return uniqueParts.join(', ') || '';
+      return formatGeocodedAddress(r[0]);
     }
   } catch (e) { }
   return '';
@@ -404,6 +420,7 @@ export default function CompleteScreen({ route, navigation }) {
   const {
     session,
     distanceMeters: dist,
+    gpsTrackingFailed,
     durationSeconds,
     movingSeconds,
     idleSeconds,
@@ -948,7 +965,11 @@ export default function CompleteScreen({ route, navigation }) {
             <View style={styles.metricDivider} />
             <View style={styles.metricBox}>
               <Ionicons name="navigate-outline" size={20} color="#059669" />
-              <Text style={styles.metricValue}>{formatDistance(dist)}</Text>
+              <Text style={styles.metricValue}>
+                {gpsTrackingFailed && (!dist || dist === 0)
+                  ? 'Unavailable'
+                  : formatDistance(dist || 0)}
+              </Text>
               <Text style={styles.metricLabel}>Distance</Text>
             </View>
             {vehicleNumber ? (

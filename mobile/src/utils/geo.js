@@ -76,16 +76,11 @@ export function isValidMovement(prev, next) {
 
   const speed = typeof next.speed === 'number' ? next.speed : 0;
 
-  // 3. Stationary handling: if speed < 0.3 m/s and the movement is less than the accuracy,
-  // add 0 and do not move the anchor point.
-  if (speed < 0.3 && dist < nextAcc) {
-    return false;
-  }
-
-  // 4. Movement check: count the segment only if distance > max(2 m, 0.5 x accuracy)
-  // OR the GPS-reported speed (coords.speed) is > 0.5 m/s. Reject segments where distance / time > 45 m/s.
-  // Do not drop slow walking.
-  const meetsDist = dist > Math.max(2, 0.5 * nextAcc);
+  // 3. Movement check: count the segment if distance >= max(2 m, 0.5 x accuracy)
+  // OR the GPS-reported speed is > 0.5 m/s.
+  // Stationary jitter below this threshold with low speed is ignored without dropping slow walking.
+  const minRequired = Math.max(2, 0.5 * nextAcc);
+  const meetsDist = dist >= minRequired;
   const meetsSpeed = speed > 0.5;
 
   if (!meetsDist && !meetsSpeed) {
