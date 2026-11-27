@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, RefreshControl, Alert, Modal, Image, Platform,
+  ActivityIndicator, RefreshControl, Alert, TextInput, Modal, Image, Platform,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import * as SecureStore from 'expo-secure-store';
-import * as Location from 'expo-location';
 import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { apiGet } from '../api';
 import { API_URL } from '../config';
@@ -24,7 +23,145 @@ const fmtVoiceDuration = (s) => {
   return `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
 };
 
-const memoryAddressCache = new Map();
+export const memoryAddressCache = new Map();
+
+export async function resolveAddress(lat, lng, sessionId, type) {
+  if (
+    lat == null || lng == null ||
+    isNaN(Number(lat)) || isNaN(Number(lng)) ||
+    (Number(lat) === 0 && Number(lng) === 0) ||
+    Number(lat) < -90 || Number(lat) > 90 ||
+    Number(lng) < -180 || Number(lng) > 180
+  ) {
+    return 'Address unavailable';
+  }
+
+  const key = `${Number(lat).toFixed(5)},${Number(lng).toFixed(5)}`;
+  if (memoryAddressCache.has(key)) {
+    return memoryAddressCache.get(key);
+  }
+
+  try {
+    let q = `/recovery/address?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`;
+    if (sessionId) q += `&sessionId=${encodeURIComponent(sessionId)}`;
+    if (type) q += `&type=${encodeURIComponent(type)}`;
+
+    const res = await apiGet(q);
+    const addr = res?.address && typeof res.address === 'string' && res.address.trim()
+      ? res.address.trim()
+      : 'Address unavailable';
+    memoryAddressCache.set(key, addr);
+    return addr;
+  } catch (_e) {
+    return 'Address unavailable';
+  }
+}
+
+const signedUrlCache = new Map();
+
+async function getPhotoUrl(evidenceId) {
+  if (!evidenceId) return null;
+  if (signedUrlCache.has(evidenceId)) return signedUrlCache.get(evidenceId);
+  try {
+    const res = await apiGet(`/recovery/evidence/${evidenceId}/url`);
+    const url = res?.url || res?.signedUrl;
+    if (url) {
+      signedUrlCache.set(evidenceId, url);
+      return url;
+    }
+  } catch (e) { }
+  return null;
+}
+
+const CHIPS = ['Today', 'Last 7 days', 'This month', 'All'];
+
+function toLocalDateKey(d) {
+  if (!d) return null;
+  const x = new Date(d);
+  if (isNaN(x.getTime())) return null;
+  const p = (n) => String(n).padStart(2, '0');
+  return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())}`;
+}
+
+function keyToDisplay(key) {
+  if (!key) return '';
+  const [y, m, d] = key.split('-');
+  return `${d}-${m}-${y}`;
+}
+
+function parseUserDate(str) {
+  if (!str || str.length !== 10) return null;
+  const [dd, mm, yyyy] = str.split('-');
+  const d = parseInt(dd, 10);
+  const m = parseInt(mm, 10);
+  const y = parseInt(yyyy, 10);
+  if (isNaN(d) || isNaN(m) || isNaN(y) || m < 1 || m > 12 || d < 1 || d > 31 || y < 2000) return null;
+  const date = new Date(y, m - 1, d);
+  if (isNaN(date.getTime())) return null;
+  if (date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d) return null;
+  return date;
+}
+
+function formatDDMMYYYY(date) {
+  if (!date || isNaN(date.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(date.getDate())}-${p(date.getMonth() + 1)}-${date.getFullYear()}`;
+}
+
+function endOfDay(date) {
+  const d = new Date(date);
+  d.setHours(23, 59, 59, 999);
+  return d;
+}
+
+function chipRange(chip) {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  if (chip === 'Today') {
+    return { from: today, to: endOfDay(today) };
+  }
+  if (chip === 'Last 7 days') {
+    const from = new Date(today);
+    from.setDate(from.getDate() - 6);
+    return { from, to: endOfDay(today) };
+  }
+  if (chip === 'This month') {
+    const from = new Date(today.getFullYear(), today.getMonth(), 1);
+    return { from, to: endOfDay(today) };
+  }
+  return { from: null, to: null };
+}
+
+export const MODE_CHIPS = ['All', 'Walk', 'Bike', 'Car', 'Other'];
+export const RESULT_CHIPS = ['All', 'Visited', 'Not visited'];
+
+export function getSessionMode(session) {
+  if (!session) return 'Walk';
+  const raw = String(session.vehicleType || session.transportMode || '').toUpperCase().trim();
+  if (!raw || raw === 'WALK') return 'Walk';
+  if (raw === 'BIKE' || raw === 'MOTORCYCLE' || raw === 'TWO_WHEELER') return 'Bike';
+  if (raw === 'CAR' || raw === 'FOUR_WHEELER') return 'Car';
+  if (raw === 'OTHER') return 'Other';
+  return 'Other';
+}
+
+export function getSessionResult(session) {
+  if (!session) return 'Not visited';
+  if (session.customerMet != null) {
+    if (session.customerMet === true || session.customerMet === 'true') {
+      return 'Visited';
+    }
+    return 'Not visited';
+  }
+  if (['CUSTOMER_CONTACTED', 'PAYMENT_COLLECTED', 'PAYMENT_PROMISED'].includes(session.outcome)) {
+    return 'Visited';
+  }
+  if (session.outcome === 'CUSTOMER_UNAVAILABLE' || session.notMetReason) {
+    return 'Not visited';
+  }
+  return 'Not visited';
+}
 
 const fmtDate = (d) => {
   if (!d) return '-';
@@ -296,9 +433,6 @@ function SessionCard({ session }) {
   const nlpSummary = session.nlpSummary || '';
   const isPending = session._syncStatus === 'PENDING';
 
-  const startLoc = session.startLocation ? `${session.startLocation.latitude?.toFixed(4)}, ${session.startLocation.longitude?.toFixed(4)}` : null;
-  const endLoc = session.endLocation ? `${session.endLocation.latitude?.toFixed(4)}, ${session.endLocation.longitude?.toFixed(4)}` : null;
-
   // Customer met display
   const hasMetField = session.customerMet != null;
   let visitedLabel = null;
@@ -403,68 +537,123 @@ function SessionCard({ session }) {
     }
   };
 
-  const [lazyStartAddress, setLazyStartAddress] = useState(
-    () => session.startAddress || (session.startLocation ? memoryAddressCache.get(`${session.startLocation.latitude},${session.startLocation.longitude}`) : null)
-  );
-  const [lazyEndAddress, setLazyEndAddress] = useState(
-    () => session.endAddress || (session.endLocation ? memoryAddressCache.get(`${session.endLocation.latitude},${session.endLocation.longitude}`) : null)
-  );
+  const [lazyStartAddress, setLazyStartAddress] = useState(() => {
+    if (session.startAddress && session.startAddress.trim()) return session.startAddress.trim();
+    const lat = session.startLocation?.latitude;
+    const lng = session.startLocation?.longitude;
+    if (lat != null && lng != null) {
+      if ((Number(lat) === 0 && Number(lng) === 0) || isNaN(Number(lat)) || isNaN(Number(lng))) {
+        return 'Address unavailable';
+      }
+      const key = `${Number(lat).toFixed(5)},${Number(lng).toFixed(5)}`;
+      return memoryAddressCache.get(key) || null;
+    }
+    return null;
+  });
+  const [lazyEndAddress, setLazyEndAddress] = useState(() => {
+    if (session.endAddress && session.endAddress.trim()) return session.endAddress.trim();
+    const lat = session.endLocation?.latitude;
+    const lng = session.endLocation?.longitude;
+    if (lat != null && lng != null) {
+      if ((Number(lat) === 0 && Number(lng) === 0) || isNaN(Number(lat)) || isNaN(Number(lng))) {
+        return 'Address unavailable';
+      }
+      const key = `${Number(lat).toFixed(5)},${Number(lng).toFixed(5)}`;
+      return memoryAddressCache.get(key) || null;
+    }
+    return null;
+  });
+
+  const [startPhotoUrl, setStartPhotoUrl] = useState(() => session.startPhotoUri || null);
+  const [endPhotoUrl, setEndPhotoUrl] = useState(() => session.endPhotoUri || null);
+  const [routePhotoUrl, setRoutePhotoUrl] = useState(() => session.routePhotoUri || null);
 
   useEffect(() => {
     let active = true;
-    if (!session.startAddress && session.startLocation?.latitude != null && session.startLocation?.longitude != null) {
-      const key = `${session.startLocation.latitude},${session.startLocation.longitude}`;
-      if (memoryAddressCache.has(key)) {
-        setLazyStartAddress(memoryAddressCache.get(key));
+
+    const startEvId = session.startSpeedometerEvidenceId ||
+      (Array.isArray(session.evidence) && session.evidence.find((e) => e.kind === 'START_SPEEDOMETER')?.evidenceId);
+    if (!session.startPhotoUri && startEvId) {
+      getPhotoUrl(startEvId).then((url) => {
+        if (active && url) setStartPhotoUrl(url);
+      });
+    }
+
+    const endEvId = session.endSpeedometerEvidenceId ||
+      (Array.isArray(session.evidence) && session.evidence.find((e) => e.kind === 'END_SPEEDOMETER')?.evidenceId);
+    if (!session.endPhotoUri && endEvId) {
+      getPhotoUrl(endEvId).then((url) => {
+        if (active && url) setEndPhotoUrl(url);
+      });
+    }
+
+    const routeEvId = session.routeEvidenceId ||
+      (Array.isArray(session.evidence) && session.evidence.find((e) => e.kind === 'ROUTE')?.evidenceId);
+    if (!session.routePhotoUri && routeEvId) {
+      getPhotoUrl(routeEvId).then((url) => {
+        if (active && url) setRoutePhotoUrl(url);
+      });
+    }
+
+    return () => { active = false; };
+  }, [
+    session.startPhotoUri, session.endPhotoUri, session.routePhotoUri,
+    session.startSpeedometerEvidenceId, session.endSpeedometerEvidenceId, session.routeEvidenceId,
+    session.evidence,
+  ]);
+
+  useEffect(() => {
+    let active = true;
+
+    // Start Location
+    if (!session.startAddress || !session.startAddress.trim()) {
+      const lat = session.startLocation?.latitude;
+      const lng = session.startLocation?.longitude;
+      if (
+        lat == null || lng == null ||
+        isNaN(Number(lat)) || isNaN(Number(lng)) ||
+        (Number(lat) === 0 && Number(lng) === 0)
+      ) {
+        if (active) setLazyStartAddress('Address unavailable');
       } else {
-        Location.reverseGeocodeAsync({
-          latitude: session.startLocation.latitude,
-          longitude: session.startLocation.longitude,
-        }).then((r) => {
-          if (!active) return;
-          if (r && r[0]) {
-            const a = r[0];
-            const cityOrSub = a.subregion || a.city || '';
-            const parts = [a.name, a.street, cityOrSub].filter(Boolean);
-            const line = parts.filter((p, i) => parts.indexOf(p) === i).join(', ');
-            if (line) {
-              memoryAddressCache.set(key, line);
-              setLazyStartAddress(line);
-            }
-          }
-        }).catch(() => {});
+        const key = `${Number(lat).toFixed(5)},${Number(lng).toFixed(5)}`;
+        if (memoryAddressCache.has(key)) {
+          if (active) setLazyStartAddress(memoryAddressCache.get(key));
+        } else {
+          resolveAddress(lat, lng, session.sessionId, 'start').then((addr) => {
+            if (active) setLazyStartAddress(addr);
+          });
+        }
       }
     }
 
-    if (!session.endAddress && session.endLocation?.latitude != null && session.endLocation?.longitude != null) {
-      const key = `${session.endLocation.latitude},${session.endLocation.longitude}`;
-      if (memoryAddressCache.has(key)) {
-        setLazyEndAddress(memoryAddressCache.get(key));
+    // End Location
+    if (!session.endAddress || !session.endAddress.trim()) {
+      const lat = session.endLocation?.latitude;
+      const lng = session.endLocation?.longitude;
+      if (
+        lat == null || lng == null ||
+        isNaN(Number(lat)) || isNaN(Number(lng)) ||
+        (Number(lat) === 0 && Number(lng) === 0)
+      ) {
+        if (active) setLazyEndAddress('Address unavailable');
       } else {
-        Location.reverseGeocodeAsync({
-          latitude: session.endLocation.latitude,
-          longitude: session.endLocation.longitude,
-        }).then((r) => {
-          if (!active) return;
-          if (r && r[0]) {
-            const a = r[0];
-            const cityOrSub = a.subregion || a.city || '';
-            const parts = [a.name, a.street, cityOrSub].filter(Boolean);
-            const line = parts.filter((p, i) => parts.indexOf(p) === i).join(', ');
-            if (line) {
-              memoryAddressCache.set(key, line);
-              setLazyEndAddress(line);
-            }
-          }
-        }).catch(() => {});
+        const key = `${Number(lat).toFixed(5)},${Number(lng).toFixed(5)}`;
+        if (memoryAddressCache.has(key)) {
+          if (active) setLazyEndAddress(memoryAddressCache.get(key));
+        } else {
+          resolveAddress(lat, lng, session.sessionId, 'end').then((addr) => {
+            if (active) setLazyEndAddress(addr);
+          });
+        }
       }
     }
 
     return () => { active = false; };
-  }, [session.startAddress, session.endAddress, session.startLocation, session.endLocation]);
+  }, [session.startAddress, session.endAddress, session.startLocation, session.endLocation, session.sessionId]);
 
-  const displayStart = session.startAddress || lazyStartAddress || startLoc;
-  const displayEnd = session.endAddress || lazyEndAddress || endLoc;
+  const displayStart = (session.startAddress && session.startAddress.trim()) || lazyStartAddress || 'Address unavailable';
+  const displayEnd = (session.endAddress && session.endAddress.trim()) || lazyEndAddress || 'Address unavailable';
 
   return (
     <View style={[styles.sessionCard, isPending && styles.sessionCardPending]}>
@@ -490,21 +679,33 @@ function SessionCard({ session }) {
         </View>
       </View>
 
-      {/* Customer-met block (new recoveries) or NLP badge (old recoveries) */}
-      {session.customerMet === true ? (
-        <View style={styles.customerMetBlock}>
-          <Text style={styles.customerMetTitle}>✔ Met the customer</Text>
-          {Array.isArray(session.customerNames) && session.customerNames.length > 0 ? (
-            <Text style={styles.customerMetDetail}>Names: {session.customerNames.join(', ')}</Text>
-          ) : null}
-          {session.metAt ? (
-            <Text style={styles.customerMetDetail}>Met at: {fmtTime(session.metAt)}</Text>
-          ) : null}
+      {/* Customer visited / not visited chip or NLP badge (old recoveries) */}
+      {session.customerMet === true || session.customerMet === 'true' ? (
+        <View style={styles.visitedRow}>
+          <Ionicons
+            name="checkmark-circle-outline"
+            size={14}
+            color="#059669"
+            style={{ marginRight: 6 }}
+          />
+          <Text style={[styles.visitedText, { color: '#15803D' }]}>
+            {visitedLabel}
+          </Text>
         </View>
-      ) : session.customerMet === false ? (
-        <View style={styles.customerNotMetBlock}>
-          <Text style={styles.customerNotMetTitle}>✖ Not met the customer</Text>
-          {session.notMetReason && (!session.visitRemarks || session.notMetReason.trim() !== session.visitRemarks.trim()) ? (
+      ) : session.customerMet === false || session.customerMet === 'false' ? (
+        <View style={{ marginBottom: 8 }}>
+          <View style={[styles.visitedRow, session.notMetReason ? { marginBottom: 2 } : null]}>
+            <Ionicons
+              name="close-circle-outline"
+              size={14}
+              color="#DC2626"
+              style={{ marginRight: 6 }}
+            />
+            <Text style={[styles.visitedText, { color: '#DC2626' }]}>
+              Not visited
+            </Text>
+          </View>
+          {session.notMetReason ? (
             <Text style={styles.customerNotMetDetail}>Reason: {session.notMetReason}</Text>
           ) : null}
         </View>
@@ -554,24 +755,6 @@ function SessionCard({ session }) {
       ) : null}
       {VOICE_NOTES_ENABLED && voiceError ? (
         <Text style={styles.voiceErrorText}>Could not play the recording.</Text>
-      ) : null}
-
-      {/* Customer visited label */}
-      {visitedLabel ? (
-        <View style={styles.visitedRow}>
-          <Ionicons
-            name={session.customerMet === true || session.customerMet === 'true' ? 'checkmark-circle-outline' : 'close-circle-outline'}
-            size={14}
-            color={session.customerMet === true || session.customerMet === 'true' ? '#059669' : '#DC2626'}
-            style={{ marginRight: 6 }}
-          />
-          <Text style={[
-            styles.visitedText,
-            { color: session.customerMet === true || session.customerMet === 'true' ? '#15803D' : '#DC2626' },
-          ]}>
-            {visitedLabel}
-          </Text>
-        </View>
       ) : null}
 
       {/* Speedometer thumbnails */}
@@ -639,12 +822,8 @@ function SessionCard({ session }) {
         {session.vehicleNumber ? (
           <InfoRow icon="car-outline" label="Vehicle Reg" value={session.vehicleNumber} />
         ) : null}
-        {displayStart ? (
-          <InfoRow icon="location-outline" label="Start Loc" value={displayStart} wrapValue />
-        ) : null}
-        {displayEnd ? (
-          <InfoRow icon="flag-outline" label="End Loc" value={displayEnd} wrapValue />
-        ) : null}
+        <InfoRow icon="location-outline" label="Start Loc" value={displayStart || 'Address unavailable'} wrapValue />
+        <InfoRow icon="flag-outline" label="End Loc" value={displayEnd || 'Address unavailable'} wrapValue />
       </View>
     </View>
   );
@@ -681,7 +860,7 @@ export default function ProfileScreen({ navigation }) {
             setStaff(authProf.staff);
             await SecureStore.setItemAsync('staff', JSON.stringify(authProf.staff));
           }
-        } catch (err2) {}
+        } catch (err2) { }
       }
 
       // Load recovery history for authenticated agent
@@ -746,6 +925,158 @@ export default function ProfileScreen({ navigation }) {
     ...pendingSessions.filter(p => !sessions.some(s => s.sessionId === p.sessionId || s.deviceSessionId === p.deviceSessionId)),
     ...sessions,
   ];
+
+  // ── Recovery History Filters State ──────────────────────────────────────────
+  const [isFilterExpanded, setIsFilterExpanded] = useState(true);
+  const [selectedChip, setSelectedChip] = useState('All');
+  const [fromText, setFromText] = useState('');
+  const [toText, setToText] = useState('');
+  const [rangeError, setRangeError] = useState('');
+  const [selectedMode, setSelectedMode] = useState('All');
+  const [selectedResult, setSelectedResult] = useState('All');
+  const [expandedDays, setExpandedDays] = useState({});
+
+  function handleChip(chip) {
+    setSelectedChip(chip);
+    setRangeError('');
+    const { from, to } = chipRange(chip);
+    setFromText(from ? formatDDMMYYYY(from) : '');
+    setToText(to ? formatDDMMYYYY(to) : '');
+  }
+
+  function handleClear() {
+    setSelectedChip('All');
+    setRangeError('');
+    setFromText('');
+    setToText('');
+    setSelectedMode('All');
+    setSelectedResult('All');
+  }
+
+  function handleFromChange(text) {
+    setFromText(text);
+    if (!text && !toText) {
+      setSelectedChip('All');
+    } else {
+      setSelectedChip('');
+    }
+    setRangeError('');
+  }
+
+  function handleToChange(text) {
+    setToText(text);
+    if (!fromText && !text) {
+      setSelectedChip('All');
+    } else {
+      setSelectedChip('');
+    }
+    setRangeError('');
+  }
+
+  const { fromDate, toDate, error } = useMemo(() => {
+    if (selectedChip === 'All' || (!fromText && !toText)) {
+      return { fromDate: null, toDate: null, error: '' };
+    }
+    if (selectedChip && selectedChip !== 'All') {
+      const { from, to } = chipRange(selectedChip);
+      return { fromDate: from, toDate: to, error: '' };
+    }
+    const from = parseUserDate(fromText);
+    const to = parseUserDate(toText);
+    if (!fromText && !toText) return { fromDate: null, toDate: null, error: '' };
+    if (fromText && !from) return { fromDate: null, toDate: null, error: 'Invalid "From" date. Use DD-MM-YYYY.' };
+    if (toText && !to) return { fromDate: null, toDate: null, error: 'Invalid "To" date. Use DD-MM-YYYY.' };
+    const toEnd = to ? endOfDay(to) : null;
+    if (from && toEnd && from > toEnd) {
+      return { fromDate: null, toDate: null, error: 'From date must be before To date.' };
+    }
+    return { fromDate: from || null, toDate: toEnd || null, error: '' };
+  }, [selectedChip, fromText, toText]);
+
+  const activeError = rangeError || error;
+
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    const isDateActive = (selectedChip && selectedChip !== 'All') || fromText.trim() !== '' || toText.trim() !== '';
+    if (isDateActive) {
+      count++;
+    }
+    if (selectedMode !== 'All') {
+      count++;
+    }
+    if (selectedResult !== 'All') {
+      count++;
+    }
+    return count;
+  }, [selectedChip, fromText, toText, selectedMode, selectedResult]);
+
+  const filteredSessions = useMemo(() => {
+    return allSessions
+      .filter((session) => {
+        // Date filter
+        if (fromDate || toDate) {
+          const rawDate = session.endTime || session.startTime;
+          if (!rawDate) return false;
+          const sessionDate = new Date(rawDate);
+          if (isNaN(sessionDate.getTime())) return false;
+          if (fromDate && sessionDate < fromDate) return false;
+          if (toDate && sessionDate > toDate) return false;
+        }
+
+        // Mode filter
+        if (selectedMode !== 'All') {
+          const mode = getSessionMode(session);
+          if (mode !== selectedMode) return false;
+        }
+
+        // Result filter
+        if (selectedResult !== 'All') {
+          const result = getSessionResult(session);
+          if (result !== selectedResult) return false;
+        }
+
+        return true;
+      })
+      .sort((a, b) => {
+        const timeA = new Date(a.endTime || a.startTime || 0).getTime();
+        const timeB = new Date(b.endTime || b.startTime || 0).getTime();
+        return timeB - timeA;
+      });
+  }, [allSessions, fromDate, toDate, selectedMode, selectedResult]);
+
+  const { rows, totalInRange } = useMemo(() => {
+    const counts = {};
+    const sessionsMap = {};
+
+    for (const session of filteredSessions) {
+      const rawDate = session.endTime || session.startTime;
+      const key = toLocalDateKey(rawDate);
+      if (!key) continue;
+
+      counts[key] = (counts[key] || 0) + 1;
+      if (!sessionsMap[key]) sessionsMap[key] = [];
+      sessionsMap[key].push(session);
+    }
+
+    // Day rows sorted with newest day first
+    const sortedKeys = Object.keys(counts).sort((a, b) => b.localeCompare(a));
+    const rows = sortedKeys.map((key) => {
+      // Recoveries inside a day sorted with newest first
+      const daySessions = (sessionsMap[key] || []).slice().sort((a, b) => {
+        const timeA = new Date(a.endTime || a.startTime || 0).getTime();
+        const timeB = new Date(b.endTime || b.startTime || 0).getTime();
+        return timeB - timeA;
+      });
+      return { dateKey: key, count: counts[key], sessions: daySessions };
+    });
+    const totalInRange = rows.reduce((sum, r) => sum + r.count, 0);
+
+    return { rows, totalInRange };
+  }, [filteredSessions]);
+
+  const toggleDay = (key) => {
+    setExpandedDays((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   if (loading) {
     return (
@@ -845,23 +1176,185 @@ export default function ProfileScreen({ navigation }) {
         </View>
       ) : null}
 
-      {/* ── RECOVERIES PER DAY ─────────────────────────────────────────── */}
-      <TouchableOpacity
-        style={styles.recoveriesPerDayRow}
-        onPress={() => navigation.navigate('RecoveriesPerDay', { sessions: allSessions })}
-        activeOpacity={0.7}
-      >
-        <View style={styles.recoveriesPerDayLeft}>
-          <Ionicons name="calendar-outline" size={18} color="#2563EB" style={{ marginRight: 10 }} />
-          <Text style={styles.recoveriesPerDayTitle}>Recoveries Per Day</Text>
+      {/* ── RECOVERIES PER DAY (INLINE SECTION) ────────────────────────── */}
+      <View style={styles.recoveriesPerDaySection}>
+        <View style={styles.historyHeaderRow}>
+          <Text style={styles.historySectionTitle}>Recoveries Per Day</Text>
+          <Text style={styles.historyCountText}>{totalInRange} In Range</Text>
         </View>
-        <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
-      </TouchableOpacity>
+
+        {/* Filter card */}
+        <View style={styles.filterCard}>
+          <TouchableOpacity
+            style={styles.filterCardHeader}
+            onPress={() => setIsFilterExpanded(!isFilterExpanded)}
+            activeOpacity={0.7}
+          >
+            <View style={styles.filterTitleRow}>
+              <Ionicons name="funnel" size={15} color="#2563EB" style={{ marginRight: 6 }} />
+              <Text style={styles.filterCardTitle}>Filter Recoveries</Text>
+              {activeFilterCount > 0 ? (
+                <View style={styles.filterBadge}>
+                  <Text style={styles.filterBadgeText}>{activeFilterCount} active</Text>
+                </View>
+              ) : null}
+            </View>
+            <Ionicons
+              name={isFilterExpanded ? 'chevron-up' : 'chevron-down'}
+              size={18}
+              color="#64748B"
+            />
+          </TouchableOpacity>
+
+          {isFilterExpanded ? (
+            <View style={styles.filterBody}>
+              {/* Quick chips */}
+              <Text style={styles.filterGroupLabel}>Date Range</Text>
+              <View style={styles.chipsRow}>
+                {CHIPS.map((chip) => (
+                  <TouchableOpacity
+                    key={chip}
+                    style={[styles.chip, selectedChip === chip && styles.chipActive]}
+                    onPress={() => handleChip(chip)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={[styles.chipText, selectedChip === chip && styles.chipTextActive]}>
+                      {chip}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* From / To inputs */}
+              <View style={styles.inputRow}>
+                <View style={styles.inputGroup}>
+                  <Text style={styles.inputLabel}>From</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={fromText}
+                    onChangeText={handleFromChange}
+                    placeholder="DD-MM-YYYY"
+                    keyboardType="numeric"
+                    maxLength={10}
+                    placeholderTextColor="#94A3B8"
+                  />
+                </View>
+                <View style={styles.inputSeparator} />
+                <View style={styles.inputGroup}>
+                  <Text style={styles.inputLabel}>To</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={toText}
+                    onChangeText={handleToChange}
+                    placeholder="DD-MM-YYYY"
+                    keyboardType="numeric"
+                    maxLength={10}
+                    placeholderTextColor="#94A3B8"
+                  />
+                </View>
+              </View>
+
+              {/* Mode chips */}
+              <Text style={[styles.filterGroupLabel, { marginTop: 8 }]}>Transport Mode</Text>
+              <View style={styles.chipsRow}>
+                {MODE_CHIPS.map((mode) => (
+                  <TouchableOpacity
+                    key={mode}
+                    style={[styles.chip, selectedMode === mode && styles.chipActive]}
+                    onPress={() => setSelectedMode(mode)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={[styles.chipText, selectedMode === mode && styles.chipTextActive]}>
+                      {mode}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* Result chips */}
+              <Text style={[styles.filterGroupLabel, { marginTop: 8 }]}>Visit Result</Text>
+              <View style={styles.chipsRow}>
+                {RESULT_CHIPS.map((res) => (
+                  <TouchableOpacity
+                    key={res}
+                    style={[styles.chip, selectedResult === res && styles.chipActive]}
+                    onPress={() => setSelectedResult(res)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={[styles.chipText, selectedResult === res && styles.chipTextActive]}>
+                      {res}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* Error message */}
+              {activeError ? (
+                <Text style={styles.errorText}>{activeError}</Text>
+              ) : null}
+
+              {/* Clear button */}
+              <TouchableOpacity style={styles.clearBtn} onPress={handleClear} activeOpacity={0.7}>
+                <Ionicons name="close-circle-outline" size={14} color="#64748B" style={{ marginRight: 4 }} />
+                <Text style={styles.clearBtnText}>Clear filters</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+        </View>
+
+        {/* Day rows list */}
+        {rows.length === 0 ? (
+          <View style={styles.emptyFilterCard}>
+            <Ionicons name="calendar-outline" size={32} color="#94A3B8" />
+            <Text style={styles.emptyFilterTitle}>No matching recoveries found</Text>
+          </View>
+        ) : (
+          <View style={styles.dayListCard}>
+            {rows.map((row, idx) => {
+              const isExpanded = !!expandedDays[row.dateKey];
+              return (
+                <View key={row.dateKey} style={idx < rows.length - 1 && !isExpanded && styles.dayRowBorder}>
+                  <TouchableOpacity
+                    style={styles.dayRow}
+                    onPress={() => toggleDay(row.dateKey)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.dayDate}>{keyToDisplay(row.dateKey)}</Text>
+                    <View style={styles.dayRowRight}>
+                      <Text style={styles.dayCount}>{row.count}</Text>
+                      <Ionicons
+                        name={isExpanded ? 'chevron-up' : 'chevron-down'}
+                        size={16}
+                        color="#94A3B8"
+                        style={{ marginLeft: 8 }}
+                      />
+                    </View>
+                  </TouchableOpacity>
+                  {isExpanded ? (
+                    <View style={styles.dayExpandedList}>
+                      {row.sessions.map((s, si) => (
+                        <SessionCard
+                          key={s._id || s.sessionId || s.deviceSessionId || si}
+                          session={s}
+                        />
+                      ))}
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
+          </View>
+        )}
+      </View>
 
       {/* ── COMPLETED RECOVERY HISTORY ─────────────────────────────────── */}
       <View style={styles.historyHeaderRow}>
         <Text style={styles.historySectionTitle}>Completed Recovery History</Text>
-        <Text style={styles.historyCountText}>{allSessions.length} Total</Text>
+        <Text style={styles.historyCountText}>
+          {activeFilterCount > 0
+            ? `${filteredSessions.length} of ${allSessions.length}`
+            : `${allSessions.length} Total`}
+        </Text>
       </View>
 
       {allSessions.length === 0 ? (
@@ -870,8 +1363,18 @@ export default function ProfileScreen({ navigation }) {
           <Text style={styles.emptyTitle}>No Completed Recoveries Yet</Text>
           <Text style={styles.emptySub}>Recoveries you complete will appear here with NLP summaries.</Text>
         </View>
+      ) : filteredSessions.length === 0 ? (
+        <View style={styles.emptyCard}>
+          <Ionicons name="search-outline" size={38} color="#94A3B8" />
+          <Text style={styles.emptyTitle}>No matching recoveries found</Text>
+          <Text style={styles.emptySub}>Try adjusting or clearing your filters to see more recoveries.</Text>
+          <TouchableOpacity style={[styles.clearBtn, { marginTop: 12, alignSelf: 'center' }]} onPress={handleClear} activeOpacity={0.7}>
+            <Ionicons name="close-circle-outline" size={14} color="#2563EB" style={{ marginRight: 4 }} />
+            <Text style={[styles.clearBtnText, { color: '#2563EB' }]}>Clear filters</Text>
+          </TouchableOpacity>
+        </View>
       ) : (
-        allSessions.map((session, idx) => (
+        filteredSessions.map((session, idx) => (
           <SessionCard key={session._id || session.sessionId || session.deviceSessionId || idx} session={session} />
         ))
       )}
@@ -1002,6 +1505,82 @@ const styles = StyleSheet.create({
   },
   voicePlayBtnText: { fontSize: 13, fontWeight: '700', color: '#2563EB' },
   voiceErrorText: { fontSize: 12, color: '#DC2626', marginBottom: 8, marginTop: -4 },
+  recoveriesPerDaySection: { marginBottom: 20 },
+  filterCard: {
+    backgroundColor: '#FFFFFF', borderRadius: 14, padding: 14,
+    borderWidth: 1, borderColor: '#E2E8F0', marginBottom: 12,
+    shadowColor: '#000', shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.03, shadowRadius: 4, elevation: 1,
+  },
+  filterCardHeader: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingVertical: 2,
+  },
+  filterTitleRow: { flexDirection: 'row', alignItems: 'center' },
+  filterCardTitle: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
+  filterBadge: {
+    backgroundColor: '#EFF6FF', borderRadius: 12,
+    paddingHorizontal: 8, paddingVertical: 2, marginLeft: 8,
+    borderWidth: 1, borderColor: '#BFDBFE',
+  },
+  filterBadgeText: { fontSize: 11, fontWeight: '700', color: '#2563EB' },
+  filterBody: {
+    marginTop: 12, paddingTop: 12,
+    borderTopWidth: 1, borderTopColor: '#F1F5F9',
+  },
+  filterGroupLabel: {
+    fontSize: 10, fontWeight: '700', color: '#64748B',
+    textTransform: 'uppercase', marginBottom: 6, letterSpacing: 0.4,
+  },
+  chipsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 },
+  chip: {
+    paddingHorizontal: 10, paddingVertical: 5, borderRadius: 18,
+    backgroundColor: '#F1F5F9', borderWidth: 1, borderColor: '#E2E8F0',
+  },
+  chipActive: { backgroundColor: '#EFF6FF', borderColor: '#93C5FD' },
+  chipText: { fontSize: 11, fontWeight: '600', color: '#64748B' },
+  chipTextActive: { color: '#2563EB' },
+  inputRow: { flexDirection: 'row', alignItems: 'flex-end', marginBottom: 8 },
+  inputGroup: { flex: 1 },
+  inputLabel: { fontSize: 10, fontWeight: '600', color: '#64748B', textTransform: 'uppercase', marginBottom: 3 },
+  textInput: {
+    borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 8,
+    paddingHorizontal: 8, paddingVertical: 6,
+    fontSize: 12, fontWeight: '600', color: '#0F172A',
+    backgroundColor: '#F8FAFC',
+  },
+  inputSeparator: { width: 10 },
+  errorText: { fontSize: 11, color: '#DC2626', fontWeight: '600', marginBottom: 6 },
+  clearBtn: {
+    flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start',
+    paddingVertical: 3, paddingHorizontal: 2,
+  },
+  clearBtnText: { fontSize: 11, color: '#64748B', fontWeight: '600' },
+  emptyFilterCard: {
+    backgroundColor: '#FFFFFF', borderRadius: 14, padding: 24,
+    alignItems: 'center', borderWidth: 1, borderColor: '#E2E8F0', marginBottom: 14,
+  },
+  emptyFilterTitle: { fontSize: 13, fontWeight: '600', color: '#64748B', marginTop: 8, textAlign: 'center' },
+  dayListCard: {
+    backgroundColor: '#FFFFFF', borderRadius: 14, borderWidth: 1,
+    borderColor: '#E2E8F0', marginBottom: 14,
+    shadowColor: '#000', shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.03, shadowRadius: 4, elevation: 1,
+    overflow: 'hidden',
+  },
+  dayRow: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingHorizontal: 16, paddingVertical: 14,
+  },
+  dayRowBorder: { borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
+  dayRowSeparator: { borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
+  dayDate: { fontSize: 14, fontWeight: '700', color: '#1E293B' },
+  dayRowRight: { flexDirection: 'row', alignItems: 'center' },
+  dayCount: { fontSize: 15, fontWeight: '800', color: '#2563EB' },
+  dayExpandedList: {
+    paddingHorizontal: 12, paddingTop: 6, paddingBottom: 6,
+    backgroundColor: '#F8FAFC', borderTopWidth: 1, borderTopColor: '#F1F5F9',
+  },
   recoveriesPerDayRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     backgroundColor: '#FFFFFF', borderRadius: 14, padding: 16,

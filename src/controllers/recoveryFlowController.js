@@ -1,13 +1,50 @@
 const mongoose = require('mongoose');
+const https = require('https');
 const { v4: uuidv4 } = require('uuid');
 
 const { getIsConnected } = require('../config/db');
 const rules = require('../services/recoveryRules');
 const { summarize } = require('../services/nlpSummarizer');
 const storage = require('../services/storage');
+const evidenceController = require('./evidenceController');
 
 const PHOTO_BUCKET = process.env.SUPABASE_PHOTO_BUCKET || 'photos';
 const VOICE_BUCKET = process.env.SUPABASE_VOICE_BUCKET || 'voices';
+
+// Monkey-patch evidenceController.uploadEvidence to handle ROUTE evidence photos with Supabase storage
+const originalUploadEvidence = evidenceController.uploadEvidence;
+evidenceController.uploadEvidence = async (req, res) => {
+  const kind = (req.body && req.body.kind) || 'EVIDENCE';
+  if (kind === 'ROUTE' || req.body?.kind === 'ROUTE') {
+    try {
+      if (!req.models && !getIsConnected()) {
+        return res.status(503).json({ success: false, message: 'Database not connected.' });
+      }
+      const { sessionId } = req.params;
+      const agentId = (req.agent && req.agent._id) || (req.staff && req.staff._id);
+      const staffId = agentId ? agentId.toString() : (req.staff && req.staff._id ? req.staff._id.toString() : '');
+      if (!req.file) {
+        return res.status(400).json({ success: false, message: 'No photo file received.' });
+      }
+      const slug = branchSlug(req);
+      const evidence = await saveImage({
+        file: req.file,
+        sessionId,
+        branchSlug: slug,
+        staffId,
+        agentId,
+        kind: 'ROUTE',
+        location: parseJson(req.body.location, null),
+        models: req.models,
+      });
+      return res.status(201).json({ success: true, message: 'Route map snapshot saved.', evidence });
+    } catch (err) {
+      console.error('Route evidence upload error:', err.message);
+      return res.status(500).json({ success: false, message: 'Could not save route snapshot.' });
+    }
+  }
+  return originalUploadEvidence(req, res);
+};
 
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
 
@@ -105,7 +142,7 @@ const saveImage = async ({ file, sessionId, branchSlug, staffId, agentId, kind, 
     storagePath,
     fileSize: file.size,
     mimeType: file.mimetype,
-    caption: kind === 'START_SPEEDOMETER' ? 'Starting speedometer' : 'Ending speedometer',
+    caption: kind === 'START_SPEEDOMETER' ? 'Starting speedometer' : (kind === 'ROUTE' ? 'Route map snapshot' : 'Ending speedometer'),
     latitude: Number(location && location.latitude) || 0,
     longitude: Number(location && location.longitude) || 0,
     data: fileData,
@@ -739,6 +776,36 @@ exports.getHistory = async (req, res) => {
       .select('-rawRemarks -remarks -visitNotes')
       .lean();
 
+    if (Evidence && sessions.length > 0) {
+      const sessionIds = sessions.map((s) => s.sessionId).filter(Boolean);
+      const evidences = await Evidence.find({ sessionId: { $in: sessionIds } })
+        .select('evidenceId sessionId kind storagePath capturedAt originalName caption')
+        .lean();
+
+      const evidenceMap = {};
+      for (const ev of evidences) {
+        if (!evidenceMap[ev.sessionId]) evidenceMap[ev.sessionId] = [];
+        evidenceMap[ev.sessionId].push(ev);
+      }
+
+      for (const session of sessions) {
+        const sEvs = evidenceMap[session.sessionId] || [];
+        session.evidence = sEvs;
+        const routeEv = sEvs.find((e) => e.kind === 'ROUTE');
+        if (routeEv) {
+          session.routeEvidenceId = routeEv.evidenceId;
+        }
+        if (!session.startSpeedometerEvidenceId) {
+          const startEv = sEvs.find((e) => e.kind === 'START_SPEEDOMETER');
+          if (startEv) session.startSpeedometerEvidenceId = startEv.evidenceId;
+        }
+        if (!session.endSpeedometerEvidenceId) {
+          const endEv = sEvs.find((e) => e.kind === 'END_SPEEDOMETER');
+          if (endEv) session.endSpeedometerEvidenceId = endEv.evidenceId;
+        }
+      }
+    }
+
     return res.status(200).json({ success: true, sessions });
   } catch (error) {
     console.error('getHistory error:', error.message);
@@ -1159,15 +1226,362 @@ exports.getEvidenceUrl = async (req, res) => {
 
     const isOwner = ev.staffId.toString() === staffId || ev.agentId?.toString() === staffId;
     if (!isOwner) return fail(res, 403, 'Not allowed to access this evidence.');
-    if (!ev.storagePath) return fail(res, 404, 'No cloud storage path for this evidence.');
+    if (!ev.storagePath) {
+      const fallbackUrl = ev.filePath || `/api/v1/recovery/evidence/${ev.evidenceId}/image`;
+      return res.status(200).json({ success: true, url: fallbackUrl, expiresIn: 300 });
+    }
 
-    const url = await storage.getSignedUrl(PHOTO_BUCKET, ev.storagePath, 300);
-    return res.status(200).json({ success: true, url, expiresIn: 300 });
+    try {
+      const url = await storage.getSignedUrl(PHOTO_BUCKET, ev.storagePath, 300);
+      return res.status(200).json({ success: true, url, expiresIn: 300 });
+    } catch (_storageErr) {
+      const fallbackUrl = ev.filePath || `/api/v1/recovery/evidence/${ev.evidenceId}/image`;
+      return res.status(200).json({ success: true, url: fallbackUrl, expiresIn: 300 });
+    }
   } catch (error) {
     console.error('getEvidenceUrl error:', error.message);
     return fail(res, 500, 'Could not generate evidence URL.');
   }
 };
+
+// ── OpenStreetMap Nominatim Reverse Geocoding with Queue & Cache ────────────
+
+const addressMemoryCache = new Map();
+const inFlightAddressRequests = new Map();
+const nominatimQueue = [];
+let isNominatimQueueProcessing = false;
+let lastNominatimRequestTime = 0;
+
+function isGenericOrDivision(str) {
+  if (!str || typeof str !== 'string') return true;
+  const s = str.trim().toLowerCase();
+  if (!s || s === 'yes' || s === 'no' || s === 'unnamed' || s === 'null' || s === 'undefined') return true;
+  if (s.includes('division')) return true;
+  return false;
+}
+
+function formatNominatimAddress(data) {
+  if (!data || typeof data !== 'object') return 'Address unavailable';
+  const addr = data.address || {};
+
+  // 1. Establishment / building / university / POI name
+  const poiCandidates = [
+    addr.amenity,
+    addr.building,
+    addr.university,
+    addr.college,
+    addr.school,
+    addr.hospital,
+    addr.hotel,
+    addr.tourism,
+    addr.leisure,
+    addr.shop,
+    addr.office,
+    addr.craft,
+    addr.historic,
+    addr.place_of_worship,
+    addr.house_name,
+    addr.commercial,
+    addr.industrial,
+    addr.railway,
+    addr.aeroway,
+    data.name,
+  ];
+
+  let poi = '';
+  for (const cand of poiCandidates) {
+    if (cand && typeof cand === 'string' && !isGenericOrDivision(cand)) {
+      const trimmed = cand.trim();
+      if (
+        trimmed !== addr.road &&
+        trimmed !== addr.suburb &&
+        trimmed !== addr.neighbourhood &&
+        trimmed !== addr.city &&
+        trimmed !== addr.town &&
+        trimmed !== addr.village &&
+        trimmed !== addr.state &&
+        trimmed !== addr.country
+      ) {
+        poi = trimmed;
+        break;
+      }
+    }
+  }
+
+  // 2. Neighbourhood or suburb
+  let locality = '';
+  const localityCandidates = [
+    addr.neighbourhood,
+    addr.suburb,
+    addr.quarter,
+    addr.residential,
+    addr.subdistrict,
+    addr.road,
+  ];
+  for (const cand of localityCandidates) {
+    if (cand && typeof cand === 'string' && !isGenericOrDivision(cand)) {
+      const trimmed = cand.trim();
+      if (trimmed !== poi && trimmed !== addr.city && trimmed !== addr.state) {
+        locality = trimmed;
+        break;
+      }
+    }
+  }
+
+  // 3. City
+  let city = '';
+  const cityCandidates = [
+    addr.city,
+    addr.town,
+    addr.village,
+    addr.municipality,
+    addr.hamlet,
+    addr.county,
+  ];
+  for (const cand of cityCandidates) {
+    if (cand && typeof cand === 'string' && !isGenericOrDivision(cand)) {
+      const trimmed = cand.trim();
+      if (trimmed !== poi && trimmed !== locality && trimmed !== addr.state) {
+        city = trimmed;
+        break;
+      }
+    }
+  }
+
+  // 4. State
+  let state = '';
+  if (addr.state && typeof addr.state === 'string' && !isGenericOrDivision(addr.state)) {
+    const trimmed = addr.state.trim();
+    if (trimmed !== poi && trimmed !== locality && trimmed !== city) {
+      state = trimmed;
+    }
+  }
+
+  // 5. Postcode (PIN) - never invent
+  let postcode = '';
+  if (addr.postcode && typeof addr.postcode === 'string') {
+    const trimmed = addr.postcode.trim();
+    if (/^[0-9a-zA-Z\s-]+$/.test(trimmed)) {
+      postcode = trimmed;
+    }
+  }
+
+  const parts = [];
+  if (poi) parts.push(poi);
+  if (locality && !parts.includes(locality)) parts.push(locality);
+  if (city && !parts.includes(city)) parts.push(city);
+  if (state && !parts.includes(state)) parts.push(state);
+  if (postcode && !parts.includes(postcode)) parts.push(postcode);
+
+  if (parts.length === 0) return 'Address unavailable';
+  return parts.join(', ');
+}
+
+function fetchFromNominatim(lat, lng) {
+  return new Promise((resolve) => {
+    const url = `https://nominatim.openstreetmap.org/reverse?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&zoom=18&addressdetails=1&accept-language=en&format=jsonv2&email=recovery-agent@easyfin.com`;
+
+    const req = https.get(url, {
+      headers: {
+        'User-Agent': 'EasyFinRecoveryApp/1.0 (recovery-agent@easyfin.com; https://easyfin.com)',
+        'Accept': 'application/json',
+      },
+      timeout: 5000,
+    }, (res) => {
+      let data = '';
+      res.on('data', chunk => { data += chunk; });
+      res.on('end', () => {
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          return resolve('Address unavailable');
+        }
+        try {
+          const json = JSON.parse(data);
+          const formatted = formatNominatimAddress(json);
+          resolve(formatted || 'Address unavailable');
+        } catch (_) {
+          resolve('Address unavailable');
+        }
+      });
+    });
+
+    req.on('timeout', () => {
+      req.destroy();
+      resolve('Address unavailable');
+    });
+
+    req.on('error', () => {
+      resolve('Address unavailable');
+    });
+  });
+}
+
+async function processNominatimQueue() {
+  if (isNominatimQueueProcessing) return;
+  isNominatimQueueProcessing = true;
+
+  while (nominatimQueue.length > 0) {
+    const item = nominatimQueue[0];
+    const key = `${item.lat.toFixed(5)},${item.lng.toFixed(5)}`;
+
+    if (addressMemoryCache.has(key)) {
+      nominatimQueue.shift();
+      item.resolve(addressMemoryCache.get(key));
+      continue;
+    }
+
+    const now = Date.now();
+    const elapsed = now - lastNominatimRequestTime;
+    if (elapsed < 1000) {
+      await new Promise(r => setTimeout(r, 1000 - elapsed));
+    }
+
+    lastNominatimRequestTime = Date.now();
+    nominatimQueue.shift();
+
+    try {
+      const address = await fetchFromNominatim(item.lat, item.lng);
+      addressMemoryCache.set(key, address);
+      item.resolve(address);
+    } catch (_) {
+      item.resolve('Address unavailable');
+    }
+  }
+
+  isNominatimQueueProcessing = false;
+}
+
+function queueNominatimLookup(lat, lng) {
+  const key = `${lat.toFixed(5)},${lng.toFixed(5)}`;
+  if (addressMemoryCache.has(key)) {
+    return Promise.resolve(addressMemoryCache.get(key));
+  }
+  if (inFlightAddressRequests.has(key)) {
+    return inFlightAddressRequests.get(key);
+  }
+
+  const promise = new Promise((resolve) => {
+    nominatimQueue.push({ lat, lng, resolve });
+    processNominatimQueue();
+  }).finally(() => {
+    inFlightAddressRequests.delete(key);
+  });
+
+  inFlightAddressRequests.set(key, promise);
+  return promise;
+}
+
+// GET /recovery/address?lat=&lng=&sessionId=&type=
+exports.getAddress = async (req, res) => {
+  const { RecoverySession } = req.models || {};
+  try {
+    const { lat, lng, sessionId, type } = req.query;
+
+    if (
+      lat === undefined || lat === null || String(lat).trim() === '' ||
+      lng === undefined || lng === null || String(lng).trim() === ''
+    ) {
+      return res.status(200).json({ success: true, address: 'Address unavailable' });
+    }
+
+    const numLat = parseFloat(lat);
+    const numLng = parseFloat(lng);
+
+    if (
+      isNaN(numLat) || isNaN(numLng) ||
+      (numLat === 0 && numLng === 0) ||
+      numLat < -90 || numLat > 90 ||
+      numLng < -180 || numLng > 180
+    ) {
+      return res.status(200).json({ success: true, address: 'Address unavailable' });
+    }
+
+    const latKey = numLat.toFixed(5);
+    const lngKey = numLng.toFixed(5);
+    const cacheKey = `${latKey},${lngKey}`;
+
+    // 1. Check if sessionId has existing non-empty address
+    let session = null;
+    const addrField = type === 'end' ? 'endAddress' : (type === 'start' ? 'startAddress' : null);
+    if (sessionId && RecoverySession) {
+      session = await RecoverySession.findOne({ sessionId });
+      if (session && addrField && session[addrField] && session[addrField].trim()) {
+        const saved = session[addrField].trim();
+        addressMemoryCache.set(cacheKey, saved);
+        return res.status(200).json({ success: true, address: saved });
+      }
+    }
+
+    // 2. Check in-memory cache
+    if (addressMemoryCache.has(cacheKey)) {
+      const cached = addressMemoryCache.get(cacheKey);
+      if (session && addrField && (!session[addrField] || !session[addrField].trim()) && cached !== 'Address unavailable') {
+        await RecoverySession.updateOne(
+          { sessionId, [addrField]: { $in: ['', null] } },
+          { $set: { [addrField]: cached } }
+        ).catch(() => {});
+      }
+      return res.status(200).json({ success: true, address: cached });
+    }
+
+    // 3. Check MongoDB address_cache collection
+    let mongoCached = null;
+    if (RecoverySession && RecoverySession.db) {
+      try {
+        const doc = await RecoverySession.db.collection('address_cache').findOne({ key: cacheKey });
+        if (doc && doc.address && typeof doc.address === 'string' && doc.address.trim()) {
+          mongoCached = doc.address.trim();
+        }
+      } catch (_) {}
+    }
+
+    if (mongoCached) {
+      addressMemoryCache.set(cacheKey, mongoCached);
+      if (session && addrField && (!session[addrField] || !session[addrField].trim()) && mongoCached !== 'Address unavailable') {
+        await RecoverySession.updateOne(
+          { sessionId, [addrField]: { $in: ['', null] } },
+          { $set: { [addrField]: mongoCached } }
+        ).catch(() => {});
+      }
+      return res.status(200).json({ success: true, address: mongoCached });
+    }
+
+    // 4. Reverse geocode via rate-limited Nominatim queue
+    const resolved = await queueNominatimLookup(numLat, numLng);
+    const finalAddress = (resolved && typeof resolved === 'string' && resolved.trim())
+      ? resolved.trim()
+      : 'Address unavailable';
+
+    // 5. Cache in memory and MongoDB
+    addressMemoryCache.set(cacheKey, finalAddress);
+
+    if (finalAddress !== 'Address unavailable') {
+      if (RecoverySession && RecoverySession.db) {
+        RecoverySession.db.collection('address_cache').updateOne(
+          { key: cacheKey },
+          { $set: { key: cacheKey, address: finalAddress, updatedAt: new Date() } },
+          { upsert: true }
+        ).catch(() => {});
+      }
+
+      if (session && addrField && (!session[addrField] || !session[addrField].trim())) {
+        await RecoverySession.updateOne(
+          { sessionId, [addrField]: { $in: ['', null] } },
+          { $set: { [addrField]: finalAddress } }
+        ).catch(() => {});
+      }
+    }
+
+    return res.status(200).json({ success: true, address: finalAddress });
+  } catch (err) {
+    console.error('getAddress error:', err.message);
+    return res.status(200).json({ success: true, address: 'Address unavailable' });
+  }
+};
+
+exports.formatNominatimAddress = formatNominatimAddress;
+exports.queueNominatimLookup = queueNominatimLookup;
+exports.addressMemoryCache = addressMemoryCache;
+
 
 
 

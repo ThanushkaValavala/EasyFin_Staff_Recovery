@@ -89,14 +89,21 @@ function provider(actionOrOptions, maybeParams) {
   }
 
   let path;
-  if (action === 'autocomplete' || action === 'search') {
+  const apiKeyEnc = encodeURIComponent(apiKey);
+  const limit = params.limit || 5;
+
+  if (action === 'search') {
     const text = params.text || params.q || params.query || '';
-    const limit = params.limit || 5;
-    path = `/v1/geocode/autocomplete?text=${encodeURIComponent(text)}&filter=countrycode:in&limit=${encodeURIComponent(limit)}&apiKey=${encodeURIComponent(apiKey)}`;
+    const filter = params.filter ? encodeURIComponent(params.filter) : 'countrycode:in';
+    path = `/v1/geocode/search?text=${encodeURIComponent(text)}&filter=${filter}&limit=${encodeURIComponent(limit)}&apiKey=${apiKeyEnc}`;
+  } else if (action === 'autocomplete') {
+    const text = params.text || params.q || params.query || '';
+    const filter = params.filter ? encodeURIComponent(params.filter) : 'countrycode:in';
+    path = `/v1/geocode/autocomplete?text=${encodeURIComponent(text)}&filter=${filter}&limit=${encodeURIComponent(limit)}&apiKey=${apiKeyEnc}`;
   } else if (action === 'reverse') {
     const lat = params.lat;
     const lon = params.lon;
-    path = `/v1/geocode/reverse?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&apiKey=${encodeURIComponent(apiKey)}`;
+    path = `/v1/geocode/reverse?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&apiKey=${apiKeyEnc}`;
   } else {
     const err = new Error('Unsupported provider action');
     err.name = 'ProviderError';
@@ -157,7 +164,90 @@ function provider(actionOrOptions, maybeParams) {
   });
 }
 
-function formatFeature(feature) {
+function normalizeLocality(str) {
+  if (!str || typeof str !== 'string') return '';
+  let s = str.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  // Spelling variants
+  s = s.replace(/hally$/g, 'halli');
+  s = s.replace(/hally/g, 'halli');
+  s = s.replace(/pura$/g, 'pur');
+  s = s.replace(/puram$/g, 'pur');
+  s = s.replace(/nagara$/g, 'nagar');
+  s = s.replace(/haralur/g, 'harlur');
+  return s;
+}
+
+function detectLocality(query) {
+  const trimmed = String(query || '').trim();
+  if (!trimmed) return '';
+
+  const inMatch = trimmed.match(/(?:in|at|near)\s+([a-zA-Z0-9\s]+)$/i);
+  if (inMatch && inMatch[1].trim().length >= 3) {
+    return inMatch[1].trim();
+  }
+
+  const words = trimmed.split(/\s+/);
+  if (words.length === 1) return trimmed;
+
+  const suffixPattern = /(?:halli|hally|pur|pura|puram|nagar|nagara|palya|sandra|kere|kunte|mangala|godi|layout|circle|colony|board)$/i;
+  for (const w of words) {
+    if (suffixPattern.test(w) && w.length >= 4) {
+      return w;
+    }
+  }
+
+  return trimmed;
+}
+
+function matchesLocality(feature, typedLocality) {
+  if (!feature || !feature.properties) return false;
+  const p = feature.properties;
+  const normTarget = normalizeLocality(typedLocality);
+  if (!normTarget) return false;
+
+  const structuredFields = [
+    p.quarter,
+    p.suburb,
+    p.neighbourhood,
+    p.district,
+    p.city_district,
+    p.name,
+    p.village,
+    p.town,
+    p.city,
+  ].filter(Boolean);
+
+  let hasMatch = false;
+  for (const fld of structuredFields) {
+    const norm = normalizeLocality(fld);
+    if (!norm) continue;
+    if (norm === normTarget || norm.startsWith(normTarget) || norm.endsWith(normTarget)) {
+      hasMatch = true;
+      break;
+    }
+  }
+
+  if (!hasMatch) return false;
+
+  // Strict check: if suburb or neighbourhood is another distinct locality, exclude it
+  // unless quarter or name specifically matches the target locality.
+  const nameNorm = normalizeLocality(p.name);
+  const quarterNorm = normalizeLocality(p.quarter);
+  const isTargetInNameOrQuarter =
+    (nameNorm && (nameNorm === normTarget || nameNorm.startsWith(normTarget))) ||
+    (quarterNorm && (quarterNorm === normTarget || quarterNorm.startsWith(normTarget)));
+
+  if (!isTargetInNameOrQuarter && p.suburb) {
+    const suburbNorm = normalizeLocality(p.suburb);
+    if (suburbNorm && suburbNorm !== normTarget && !suburbNorm.startsWith(normTarget)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function formatFeature(feature, typedLocality) {
   const p = feature.properties || {};
   const coords = feature.geometry && feature.geometry.coordinates;
   const longitude = (p.lon !== undefined && p.lon !== null)
@@ -167,16 +257,30 @@ function formatFeature(feature) {
     ? p.lat
     : (coords && coords[1] !== undefined ? coords[1] : null);
 
-  const parts = [p.name, p.street, p.city, p.state, p.country].filter(Boolean);
-  const displayName = p.formatted || parts.join(', ');
-  const name = p.formatted || p.name || displayName || '';
+  const rawName = p.name || '';
+  const locality = p.quarter || p.suburb || p.neighbourhood || p.district || p.city_district || typedLocality || '';
+  const city = p.city || p.county || '';
+  const pin = p.postcode || '';
+
+  // Readable line: name, locality, city, PIN
+  const parts = [];
+  if (rawName) parts.push(rawName);
+  if (locality && locality.toLowerCase() !== rawName.toLowerCase()) parts.push(locality);
+  if (city && city.toLowerCase() !== locality.toLowerCase() && city.toLowerCase() !== rawName.toLowerCase()) parts.push(city);
+  if (pin) parts.push(pin);
+
+  const readableLine = parts.join(', ');
 
   return {
-    name,
-    displayName,
+    name: readableLine,
+    displayName: readableLine,
+    address: readableLine,
+    rawName,
+    locality,
+    city,
+    postcode: pin,
     latitude,
     longitude,
-    city: p.city || '',
     state: p.state || '',
     country: p.country || '',
     type: p.result_type || p.category || p.type || p.osm_type || ''
@@ -214,7 +318,7 @@ exports.searchPlaces = async (req, res) => {
     const cacheKey = query.toLowerCase();
     const cached = getCached(cacheKey);
     if (cached) {
-      return res.status(200).json({ success: true, results: cached });
+      return res.status(200).json({ success: true, results: cached.results || cached, typedLocality: cached.typedLocality });
     }
 
     const apiKey = (process.env.PLACES_API_KEY || '').trim();
@@ -222,13 +326,68 @@ exports.searchPlaces = async (req, res) => {
       return res.status(503).json({ success: false, message: 'Place search is not configured.' });
     }
 
-    const data = await getProvider()('autocomplete', { text: query, limit: 5 });
-    const features = (data && data.features ? data.features : []).slice(0, 5);
-    const results = features.map(formatFeature);
+    const typedLocality = detectLocality(query);
+    const cleanQuery = query.replace(/hally\b/gi, 'halli').replace(/haralur\b/gi, 'harlur');
 
-    setCached(cacheKey, results);
+    // 1. Fetch from search and autocomplete
+    const [searchData, autoData] = await Promise.all([
+      getProvider()('search', { text: cleanQuery, limit: 10 }).catch(() => ({ features: [] })),
+      getProvider()('autocomplete', { text: cleanQuery, limit: 15 }).catch(() => ({ features: [] }))
+    ]);
 
-    return res.status(200).json({ success: true, results });
+    // 2. Check if there is an exact locality hit with bbox
+    const searchFeatures = searchData?.features || [];
+    const exactLocalityHit = searchFeatures.find((f) => {
+      const p = f.properties || {};
+      return matchesLocality(f, typedLocality) &&
+        (p.result_type === 'suburb' || p.result_type === 'locality' || p.result_type === 'quarter' || p.result_type === 'neighbourhood');
+    });
+
+    let bboxFeatures = [];
+    if (exactLocalityHit && exactLocalityHit.bbox) {
+      try {
+        const bboxData = await getProvider()('autocomplete', {
+          text: cleanQuery,
+          filter: `rect:${exactLocalityHit.bbox.join(',')}`,
+          limit: 10
+        });
+        bboxFeatures = bboxData?.features || [];
+      } catch (_) {}
+    }
+
+    // 3. Pool and strictly filter for the typed locality
+    const allCandidates = [...searchFeatures, ...bboxFeatures, ...(autoData?.features || [])];
+    const matchedFeatures = allCandidates.filter((f) => matchesLocality(f, typedLocality));
+
+    // 4. Deduplicate
+    const seen = new Set();
+    const uniqueFeatures = [];
+    for (const f of matchedFeatures) {
+      const p = f.properties || {};
+      const lat = p.lat !== undefined && p.lat !== null ? Number(p.lat).toFixed(5) : '';
+      const lon = p.lon !== undefined && p.lon !== null ? Number(p.lon).toFixed(5) : '';
+      const key = `${(p.name || '').toLowerCase()}_${lat}_${lon}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        uniqueFeatures.push(f);
+      }
+    }
+
+    // 5. Limit to 5 results
+    const results = uniqueFeatures.slice(0, 5).map((f) => formatFeature(f, typedLocality));
+
+    setCached(cacheKey, { results, typedLocality });
+
+    if (results.length === 0) {
+      return res.status(200).json({
+        success: true,
+        results: [],
+        typedLocality,
+        message: `No locations found in ${typedLocality}`
+      });
+    }
+
+    return res.status(200).json({ success: true, results, typedLocality });
   } catch (error) {
     if (error.statusCode === 503 || error.name === 'ConfigError') {
       return res.status(503).json({ success: false, message: 'Place search is not configured.' });
@@ -281,5 +440,9 @@ exports.reverseGeocode = async (req, res) => {
 exports.provider = provider;
 exports.photonSearch = photonSearch;
 exports.photonReverse = photonReverse;
+exports.normalizeLocality = normalizeLocality;
+exports.detectLocality = detectLocality;
+exports.matchesLocality = matchesLocality;
+exports.formatFeature = formatFeature;
 exports._queryCache = queryCache;
 exports._agentRequests = agentRequests;
