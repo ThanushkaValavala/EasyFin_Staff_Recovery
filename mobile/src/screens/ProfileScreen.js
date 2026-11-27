@@ -6,7 +6,6 @@ import {
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import * as SecureStore from 'expo-secure-store';
-import * as Location from 'expo-location';
 import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { apiGet } from '../api';
 import { API_URL } from '../config';
@@ -23,7 +22,40 @@ const fmtVoiceDuration = (s) => {
   return `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
 };
 
-const memoryAddressCache = new Map();
+export const memoryAddressCache = new Map();
+
+export async function resolveAddress(lat, lng, sessionId, type) {
+  if (
+    lat == null || lng == null ||
+    isNaN(Number(lat)) || isNaN(Number(lng)) ||
+    (Number(lat) === 0 && Number(lng) === 0) ||
+    Number(lat) < -90 || Number(lat) > 90 ||
+    Number(lng) < -180 || Number(lng) > 180
+  ) {
+    return 'Address unavailable';
+  }
+
+  const key = `${Number(lat).toFixed(5)},${Number(lng).toFixed(5)}`;
+  if (memoryAddressCache.has(key)) {
+    return memoryAddressCache.get(key);
+  }
+
+  try {
+    let q = `/recovery/address?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`;
+    if (sessionId) q += `&sessionId=${encodeURIComponent(sessionId)}`;
+    if (type) q += `&type=${encodeURIComponent(type)}`;
+
+    const res = await apiGet(q);
+    const addr = res?.address && typeof res.address === 'string' && res.address.trim()
+      ? res.address.trim()
+      : 'Address unavailable';
+    memoryAddressCache.set(key, addr);
+    return addr;
+  } catch (_e) {
+    return 'Address unavailable';
+  }
+}
+
 const signedUrlCache = new Map();
 
 async function getPhotoUrl(evidenceId) {
@@ -98,6 +130,36 @@ function chipRange(chip) {
     return { from, to: endOfDay(today) };
   }
   return { from: null, to: null };
+}
+
+export const MODE_CHIPS = ['All', 'Walk', 'Bike', 'Car', 'Other'];
+export const RESULT_CHIPS = ['All', 'Visited', 'Not visited'];
+
+export function getSessionMode(session) {
+  if (!session) return 'Walk';
+  const raw = String(session.vehicleType || session.transportMode || '').toUpperCase().trim();
+  if (!raw || raw === 'WALK') return 'Walk';
+  if (raw === 'BIKE' || raw === 'MOTORCYCLE' || raw === 'TWO_WHEELER') return 'Bike';
+  if (raw === 'CAR' || raw === 'FOUR_WHEELER') return 'Car';
+  if (raw === 'OTHER') return 'Other';
+  return 'Other';
+}
+
+export function getSessionResult(session) {
+  if (!session) return 'Not visited';
+  if (session.customerMet != null) {
+    if (session.customerMet === true || session.customerMet === 'true') {
+      return 'Visited';
+    }
+    return 'Not visited';
+  }
+  if (['CUSTOMER_CONTACTED', 'PAYMENT_COLLECTED', 'PAYMENT_PROMISED'].includes(session.outcome)) {
+    return 'Visited';
+  }
+  if (session.outcome === 'CUSTOMER_UNAVAILABLE' || session.notMetReason) {
+    return 'Not visited';
+  }
+  return 'Not visited';
 }
 
 const fmtDate = (d) => {
@@ -370,9 +432,6 @@ function SessionCard({ session }) {
   const nlpSummary = session.nlpSummary || '';
   const isPending = session._syncStatus === 'PENDING';
 
-  const startLoc = session.startLocation ? `${session.startLocation.latitude?.toFixed(4)}, ${session.startLocation.longitude?.toFixed(4)}` : null;
-  const endLoc = session.endLocation ? `${session.endLocation.latitude?.toFixed(4)}, ${session.endLocation.longitude?.toFixed(4)}` : null;
-
   // Customer met display
   const hasMetField = session.customerMet != null;
   let visitedLabel = null;
@@ -477,12 +536,32 @@ function SessionCard({ session }) {
     }
   };
 
-  const [lazyStartAddress, setLazyStartAddress] = useState(
-    () => session.startAddress || (session.startLocation ? memoryAddressCache.get(`${session.startLocation.latitude},${session.startLocation.longitude}`) : null)
-  );
-  const [lazyEndAddress, setLazyEndAddress] = useState(
-    () => session.endAddress || (session.endLocation ? memoryAddressCache.get(`${session.endLocation.latitude},${session.endLocation.longitude}`) : null)
-  );
+  const [lazyStartAddress, setLazyStartAddress] = useState(() => {
+    if (session.startAddress && session.startAddress.trim()) return session.startAddress.trim();
+    const lat = session.startLocation?.latitude;
+    const lng = session.startLocation?.longitude;
+    if (lat != null && lng != null) {
+      if ((Number(lat) === 0 && Number(lng) === 0) || isNaN(Number(lat)) || isNaN(Number(lng))) {
+        return 'Address unavailable';
+      }
+      const key = `${Number(lat).toFixed(5)},${Number(lng).toFixed(5)}`;
+      return memoryAddressCache.get(key) || null;
+    }
+    return null;
+  });
+  const [lazyEndAddress, setLazyEndAddress] = useState(() => {
+    if (session.endAddress && session.endAddress.trim()) return session.endAddress.trim();
+    const lat = session.endLocation?.latitude;
+    const lng = session.endLocation?.longitude;
+    if (lat != null && lng != null) {
+      if ((Number(lat) === 0 && Number(lng) === 0) || isNaN(Number(lat)) || isNaN(Number(lng))) {
+        return 'Address unavailable';
+      }
+      const key = `${Number(lat).toFixed(5)},${Number(lng).toFixed(5)}`;
+      return memoryAddressCache.get(key) || null;
+    }
+    return null;
+  });
 
   const [startPhotoUrl, setStartPhotoUrl] = useState(() => session.startPhotoUri || null);
   const [endPhotoUrl, setEndPhotoUrl] = useState(() => session.endPhotoUri || null);
@@ -524,59 +603,56 @@ function SessionCard({ session }) {
 
   useEffect(() => {
     let active = true;
-    if (!session.startAddress && session.startLocation?.latitude != null && session.startLocation?.longitude != null) {
-      const key = `${session.startLocation.latitude},${session.startLocation.longitude}`;
-      if (memoryAddressCache.has(key)) {
-        setLazyStartAddress(memoryAddressCache.get(key));
+
+    // Start Location
+    if (!session.startAddress || !session.startAddress.trim()) {
+      const lat = session.startLocation?.latitude;
+      const lng = session.startLocation?.longitude;
+      if (
+        lat == null || lng == null ||
+        isNaN(Number(lat)) || isNaN(Number(lng)) ||
+        (Number(lat) === 0 && Number(lng) === 0)
+      ) {
+        if (active) setLazyStartAddress('Address unavailable');
       } else {
-        Location.reverseGeocodeAsync({
-          latitude: session.startLocation.latitude,
-          longitude: session.startLocation.longitude,
-        }).then((r) => {
-          if (!active) return;
-          if (r && r[0]) {
-            const a = r[0];
-            const cityOrSub = a.subregion || a.city || '';
-            const parts = [a.name, a.street, cityOrSub].filter(Boolean);
-            const line = parts.filter((p, i) => parts.indexOf(p) === i).join(', ');
-            if (line) {
-              memoryAddressCache.set(key, line);
-              setLazyStartAddress(line);
-            }
-          }
-        }).catch(() => { });
+        const key = `${Number(lat).toFixed(5)},${Number(lng).toFixed(5)}`;
+        if (memoryAddressCache.has(key)) {
+          if (active) setLazyStartAddress(memoryAddressCache.get(key));
+        } else {
+          resolveAddress(lat, lng, session.sessionId, 'start').then((addr) => {
+            if (active) setLazyStartAddress(addr);
+          });
+        }
       }
     }
 
-    if (!session.endAddress && session.endLocation?.latitude != null && session.endLocation?.longitude != null) {
-      const key = `${session.endLocation.latitude},${session.endLocation.longitude}`;
-      if (memoryAddressCache.has(key)) {
-        setLazyEndAddress(memoryAddressCache.get(key));
+    // End Location
+    if (!session.endAddress || !session.endAddress.trim()) {
+      const lat = session.endLocation?.latitude;
+      const lng = session.endLocation?.longitude;
+      if (
+        lat == null || lng == null ||
+        isNaN(Number(lat)) || isNaN(Number(lng)) ||
+        (Number(lat) === 0 && Number(lng) === 0)
+      ) {
+        if (active) setLazyEndAddress('Address unavailable');
       } else {
-        Location.reverseGeocodeAsync({
-          latitude: session.endLocation.latitude,
-          longitude: session.endLocation.longitude,
-        }).then((r) => {
-          if (!active) return;
-          if (r && r[0]) {
-            const a = r[0];
-            const cityOrSub = a.subregion || a.city || '';
-            const parts = [a.name, a.street, cityOrSub].filter(Boolean);
-            const line = parts.filter((p, i) => parts.indexOf(p) === i).join(', ');
-            if (line) {
-              memoryAddressCache.set(key, line);
-              setLazyEndAddress(line);
-            }
-          }
-        }).catch(() => { });
+        const key = `${Number(lat).toFixed(5)},${Number(lng).toFixed(5)}`;
+        if (memoryAddressCache.has(key)) {
+          if (active) setLazyEndAddress(memoryAddressCache.get(key));
+        } else {
+          resolveAddress(lat, lng, session.sessionId, 'end').then((addr) => {
+            if (active) setLazyEndAddress(addr);
+          });
+        }
       }
     }
 
     return () => { active = false; };
-  }, [session.startAddress, session.endAddress, session.startLocation, session.endLocation]);
+  }, [session.startAddress, session.endAddress, session.startLocation, session.endLocation, session.sessionId]);
 
-  const displayStart = session.startAddress || lazyStartAddress || startLoc;
-  const displayEnd = session.endAddress || lazyEndAddress || endLoc;
+  const displayStart = (session.startAddress && session.startAddress.trim()) || lazyStartAddress || 'Address unavailable';
+  const displayEnd = (session.endAddress && session.endAddress.trim()) || lazyEndAddress || 'Address unavailable';
 
   return (
     <View style={[styles.sessionCard, isPending && styles.sessionCardPending]}>
@@ -725,12 +801,8 @@ function SessionCard({ session }) {
         {session.vehicleNumber ? (
           <InfoRow icon="car-outline" label="Vehicle Reg" value={session.vehicleNumber} />
         ) : null}
-        {displayStart ? (
-          <InfoRow icon="location-outline" label="Start Loc" value={displayStart} wrapValue />
-        ) : null}
-        {displayEnd ? (
-          <InfoRow icon="flag-outline" label="End Loc" value={displayEnd} wrapValue />
-        ) : null}
+        <InfoRow icon="location-outline" label="Start Loc" value={displayStart || 'Address unavailable'} wrapValue />
+        <InfoRow icon="flag-outline" label="End Loc" value={displayEnd || 'Address unavailable'} wrapValue />
       </View>
     </View>
   );
@@ -833,17 +905,14 @@ export default function ProfileScreen({ navigation }) {
     ...sessions,
   ];
 
-  // ── Recoveries Per Day Filter State ─────────────────────────────────────────
-  const [selectedChip, setSelectedChip] = useState('Last 7 days');
-  const [fromText, setFromText] = useState(() => {
-    const { from } = chipRange('Last 7 days');
-    return formatDDMMYYYY(from);
-  });
-  const [toText, setToText] = useState(() => {
-    const { to } = chipRange('Last 7 days');
-    return formatDDMMYYYY(to);
-  });
+  // ── Recovery History Filters State ──────────────────────────────────────────
+  const [isFilterExpanded, setIsFilterExpanded] = useState(true);
+  const [selectedChip, setSelectedChip] = useState('All');
+  const [fromText, setFromText] = useState('');
+  const [toText, setToText] = useState('');
   const [rangeError, setRangeError] = useState('');
+  const [selectedMode, setSelectedMode] = useState('All');
+  const [selectedResult, setSelectedResult] = useState('All');
   const [expandedDays, setExpandedDays] = useState({});
 
   function handleChip(chip) {
@@ -859,17 +928,27 @@ export default function ProfileScreen({ navigation }) {
     setRangeError('');
     setFromText('');
     setToText('');
+    setSelectedMode('All');
+    setSelectedResult('All');
   }
 
   function handleFromChange(text) {
     setFromText(text);
-    setSelectedChip('');
+    if (!text && !toText) {
+      setSelectedChip('All');
+    } else {
+      setSelectedChip('');
+    }
     setRangeError('');
   }
 
   function handleToChange(text) {
     setToText(text);
-    setSelectedChip('');
+    if (!fromText && !text) {
+      setSelectedChip('All');
+    } else {
+      setSelectedChip('');
+    }
     setRangeError('');
   }
 
@@ -895,20 +974,63 @@ export default function ProfileScreen({ navigation }) {
 
   const activeError = rangeError || error;
 
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    const isDateActive = (selectedChip && selectedChip !== 'All') || fromText.trim() !== '' || toText.trim() !== '';
+    if (isDateActive) {
+      count++;
+    }
+    if (selectedMode !== 'All') {
+      count++;
+    }
+    if (selectedResult !== 'All') {
+      count++;
+    }
+    return count;
+  }, [selectedChip, fromText, toText, selectedMode, selectedResult]);
+
+  const filteredSessions = useMemo(() => {
+    return allSessions
+      .filter((session) => {
+        // Date filter
+        if (fromDate || toDate) {
+          const rawDate = session.endTime || session.startTime;
+          if (!rawDate) return false;
+          const sessionDate = new Date(rawDate);
+          if (isNaN(sessionDate.getTime())) return false;
+          if (fromDate && sessionDate < fromDate) return false;
+          if (toDate && sessionDate > toDate) return false;
+        }
+
+        // Mode filter
+        if (selectedMode !== 'All') {
+          const mode = getSessionMode(session);
+          if (mode !== selectedMode) return false;
+        }
+
+        // Result filter
+        if (selectedResult !== 'All') {
+          const result = getSessionResult(session);
+          if (result !== selectedResult) return false;
+        }
+
+        return true;
+      })
+      .sort((a, b) => {
+        const timeA = new Date(a.endTime || a.startTime || 0).getTime();
+        const timeB = new Date(b.endTime || b.startTime || 0).getTime();
+        return timeB - timeA;
+      });
+  }, [allSessions, fromDate, toDate, selectedMode, selectedResult]);
+
   const { rows, totalInRange } = useMemo(() => {
     const counts = {};
     const sessionsMap = {};
 
-    for (const session of allSessions) {
-      const rawDate = session.startTime || session.endTime;
+    for (const session of filteredSessions) {
+      const rawDate = session.endTime || session.startTime;
       const key = toLocalDateKey(rawDate);
       if (!key) continue;
-
-      if (fromDate || toDate) {
-        const sessionDate = new Date(rawDate);
-        if (fromDate && sessionDate < fromDate) continue;
-        if (toDate && sessionDate > toDate) continue;
-      }
 
       counts[key] = (counts[key] || 0) + 1;
       if (!sessionsMap[key]) sessionsMap[key] = [];
@@ -929,7 +1051,7 @@ export default function ProfileScreen({ navigation }) {
     const totalInRange = rows.reduce((sum, r) => sum + r.count, 0);
 
     return { rows, totalInRange };
-  }, [allSessions, fromDate, toDate]);
+  }, [filteredSessions]);
 
   const toggleDay = (key) => {
     setExpandedDays((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -1042,68 +1164,128 @@ export default function ProfileScreen({ navigation }) {
 
         {/* Filter card */}
         <View style={styles.filterCard}>
-          {/* Quick chips */}
-          <View style={styles.chipsRow}>
-            {CHIPS.map((chip) => (
-              <TouchableOpacity
-                key={chip}
-                style={[styles.chip, selectedChip === chip && styles.chipActive]}
-                onPress={() => handleChip(chip)}
-                activeOpacity={0.7}
-              >
-                <Text style={[styles.chipText, selectedChip === chip && styles.chipTextActive]}>
-                  {chip}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          {/* From / To inputs */}
-          <View style={styles.inputRow}>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>From</Text>
-              <TextInput
-                style={styles.textInput}
-                value={fromText}
-                onChangeText={handleFromChange}
-                placeholder="DD-MM-YYYY"
-                keyboardType="numeric"
-                maxLength={10}
-                placeholderTextColor="#94A3B8"
-              />
+          <TouchableOpacity
+            style={styles.filterCardHeader}
+            onPress={() => setIsFilterExpanded(!isFilterExpanded)}
+            activeOpacity={0.7}
+          >
+            <View style={styles.filterTitleRow}>
+              <Ionicons name="funnel" size={15} color="#2563EB" style={{ marginRight: 6 }} />
+              <Text style={styles.filterCardTitle}>Filter Recoveries</Text>
+              {activeFilterCount > 0 ? (
+                <View style={styles.filterBadge}>
+                  <Text style={styles.filterBadgeText}>{activeFilterCount} active</Text>
+                </View>
+              ) : null}
             </View>
-            <View style={styles.inputSeparator} />
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>To</Text>
-              <TextInput
-                style={styles.textInput}
-                value={toText}
-                onChangeText={handleToChange}
-                placeholder="DD-MM-YYYY"
-                keyboardType="numeric"
-                maxLength={10}
-                placeholderTextColor="#94A3B8"
-              />
-            </View>
-          </View>
-
-          {/* Error message */}
-          {activeError ? (
-            <Text style={styles.errorText}>{activeError}</Text>
-          ) : null}
-
-          {/* Clear button */}
-          <TouchableOpacity style={styles.clearBtn} onPress={handleClear} activeOpacity={0.7}>
-            <Ionicons name="close-circle-outline" size={14} color="#64748B" style={{ marginRight: 4 }} />
-            <Text style={styles.clearBtnText}>Clear</Text>
+            <Ionicons
+              name={isFilterExpanded ? 'chevron-up' : 'chevron-down'}
+              size={18}
+              color="#64748B"
+            />
           </TouchableOpacity>
+
+          {isFilterExpanded ? (
+            <View style={styles.filterBody}>
+              {/* Quick chips */}
+              <Text style={styles.filterGroupLabel}>Date Range</Text>
+              <View style={styles.chipsRow}>
+                {CHIPS.map((chip) => (
+                  <TouchableOpacity
+                    key={chip}
+                    style={[styles.chip, selectedChip === chip && styles.chipActive]}
+                    onPress={() => handleChip(chip)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={[styles.chipText, selectedChip === chip && styles.chipTextActive]}>
+                      {chip}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* From / To inputs */}
+              <View style={styles.inputRow}>
+                <View style={styles.inputGroup}>
+                  <Text style={styles.inputLabel}>From</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={fromText}
+                    onChangeText={handleFromChange}
+                    placeholder="DD-MM-YYYY"
+                    keyboardType="numeric"
+                    maxLength={10}
+                    placeholderTextColor="#94A3B8"
+                  />
+                </View>
+                <View style={styles.inputSeparator} />
+                <View style={styles.inputGroup}>
+                  <Text style={styles.inputLabel}>To</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={toText}
+                    onChangeText={handleToChange}
+                    placeholder="DD-MM-YYYY"
+                    keyboardType="numeric"
+                    maxLength={10}
+                    placeholderTextColor="#94A3B8"
+                  />
+                </View>
+              </View>
+
+              {/* Mode chips */}
+              <Text style={[styles.filterGroupLabel, { marginTop: 8 }]}>Transport Mode</Text>
+              <View style={styles.chipsRow}>
+                {MODE_CHIPS.map((mode) => (
+                  <TouchableOpacity
+                    key={mode}
+                    style={[styles.chip, selectedMode === mode && styles.chipActive]}
+                    onPress={() => setSelectedMode(mode)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={[styles.chipText, selectedMode === mode && styles.chipTextActive]}>
+                      {mode}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* Result chips */}
+              <Text style={[styles.filterGroupLabel, { marginTop: 8 }]}>Visit Result</Text>
+              <View style={styles.chipsRow}>
+                {RESULT_CHIPS.map((res) => (
+                  <TouchableOpacity
+                    key={res}
+                    style={[styles.chip, selectedResult === res && styles.chipActive]}
+                    onPress={() => setSelectedResult(res)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={[styles.chipText, selectedResult === res && styles.chipTextActive]}>
+                      {res}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* Error message */}
+              {activeError ? (
+                <Text style={styles.errorText}>{activeError}</Text>
+              ) : null}
+
+              {/* Clear button */}
+              <TouchableOpacity style={styles.clearBtn} onPress={handleClear} activeOpacity={0.7}>
+                <Ionicons name="close-circle-outline" size={14} color="#64748B" style={{ marginRight: 4 }} />
+                <Text style={styles.clearBtnText}>Clear filters</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
         </View>
 
         {/* Day rows list */}
         {rows.length === 0 ? (
           <View style={styles.emptyFilterCard}>
             <Ionicons name="calendar-outline" size={32} color="#94A3B8" />
-            <Text style={styles.emptyFilterTitle}>No recoveries in this range</Text>
+            <Text style={styles.emptyFilterTitle}>No matching recoveries found</Text>
           </View>
         ) : (
           <View style={styles.dayListCard}>
@@ -1147,7 +1329,11 @@ export default function ProfileScreen({ navigation }) {
       {/* ── COMPLETED RECOVERY HISTORY ─────────────────────────────────── */}
       <View style={styles.historyHeaderRow}>
         <Text style={styles.historySectionTitle}>Completed Recovery History</Text>
-        <Text style={styles.historyCountText}>{allSessions.length} Total</Text>
+        <Text style={styles.historyCountText}>
+          {activeFilterCount > 0
+            ? `${filteredSessions.length} of ${allSessions.length}`
+            : `${allSessions.length} Total`}
+        </Text>
       </View>
 
       {allSessions.length === 0 ? (
@@ -1156,8 +1342,18 @@ export default function ProfileScreen({ navigation }) {
           <Text style={styles.emptyTitle}>No Completed Recoveries Yet</Text>
           <Text style={styles.emptySub}>Recoveries you complete will appear here with NLP summaries.</Text>
         </View>
+      ) : filteredSessions.length === 0 ? (
+        <View style={styles.emptyCard}>
+          <Ionicons name="search-outline" size={38} color="#94A3B8" />
+          <Text style={styles.emptyTitle}>No matching recoveries found</Text>
+          <Text style={styles.emptySub}>Try adjusting or clearing your filters to see more recoveries.</Text>
+          <TouchableOpacity style={[styles.clearBtn, { marginTop: 12, alignSelf: 'center' }]} onPress={handleClear} activeOpacity={0.7}>
+            <Ionicons name="close-circle-outline" size={14} color="#2563EB" style={{ marginRight: 4 }} />
+            <Text style={[styles.clearBtnText, { color: '#2563EB' }]}>Clear filters</Text>
+          </TouchableOpacity>
+        </View>
       ) : (
-        allSessions.map((session, idx) => (
+        filteredSessions.map((session, idx) => (
           <SessionCard key={session._id || session.sessionId || session.deviceSessionId || idx} session={session} />
         ))
       )}
@@ -1294,6 +1490,26 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: '#E2E8F0', marginBottom: 12,
     shadowColor: '#000', shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.03, shadowRadius: 4, elevation: 1,
+  },
+  filterCardHeader: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingVertical: 2,
+  },
+  filterTitleRow: { flexDirection: 'row', alignItems: 'center' },
+  filterCardTitle: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
+  filterBadge: {
+    backgroundColor: '#EFF6FF', borderRadius: 12,
+    paddingHorizontal: 8, paddingVertical: 2, marginLeft: 8,
+    borderWidth: 1, borderColor: '#BFDBFE',
+  },
+  filterBadgeText: { fontSize: 11, fontWeight: '700', color: '#2563EB' },
+  filterBody: {
+    marginTop: 12, paddingTop: 12,
+    borderTopWidth: 1, borderTopColor: '#F1F5F9',
+  },
+  filterGroupLabel: {
+    fontSize: 10, fontWeight: '700', color: '#64748B',
+    textTransform: 'uppercase', marginBottom: 6, letterSpacing: 0.4,
   },
   chipsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 },
   chip: {

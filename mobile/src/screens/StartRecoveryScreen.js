@@ -122,10 +122,11 @@ export default function StartRecoveryScreen({ route, navigation }) {
     return vnClean.length >= 4 && !!photo;
   })();
 
-  // ── Place search (debounced, 400 ms, min 3 chars) ─────────────────────────
+  // ── Place search (debounced, 500 ms, min 3 chars) ─────────────────────────
   const fetchSuggestions = useCallback(async (q) => {
-    if (!q || q.length < 3) {
+    if (!q || q.trim().length < 3) {
       setLocationSuggestions([]);
+      setLocationError('');
       setLocationLoading(false);
       return;
     }
@@ -134,7 +135,14 @@ export default function StartRecoveryScreen({ route, navigation }) {
     try {
       const res = await apiGet(`/places/search?q=${encodeURIComponent(q)}&limit=5`);
       const list = Array.isArray(res) ? res : (res.results || res.places || []);
-      setLocationSuggestions(list.slice(0, 5));
+      const typedLoc = res?.typedLocality || q.trim();
+      if (list.length === 0) {
+        setLocationSuggestions([]);
+        setLocationError(`No locations found in ${typedLoc}`);
+      } else {
+        setLocationSuggestions(list.slice(0, 5));
+        setLocationError('');
+      }
     } catch (e) {
       // If suggestions fail, allow typing only
       setLocationSuggestions([]);
@@ -150,11 +158,14 @@ export default function StartRecoveryScreen({ route, navigation }) {
     if (plannedLocation && text !== plannedLocation.name) {
       setPlannedLocation(null);
     }
-    setLocationError('');
+    if (!text || text.trim().length < 3) {
+      setLocationSuggestions([]);
+      setLocationError('');
+    }
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
       fetchSuggestions(text);
-    }, 400);
+    }, 500);
   };
 
   const pickSuggestion = (item) => {

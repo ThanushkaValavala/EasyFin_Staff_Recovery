@@ -87,4 +87,7 @@ router.get('/evidence/:evidenceId/url', protect, flow.getEvidenceUrl);
 router.get('/places/search', protect, places.searchPlaces);
 router.get('/places/reverse', protect, places.reverseGeocode);
 
+// Reverse geocode via OpenStreetMap Nominatim (rate-limited queue, cached)
+router.get('/address', protect, flow.getAddress);
+
 module.exports = router;

@@ -8,7 +8,15 @@ import { Ionicons } from '@expo/vector-icons';
 import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { apiGet } from '../api';
 import { getCachedAudio } from '../utils/offlineStore';
-import { SpeedometerThumbnail } from './ProfileScreen';
+import {
+  SpeedometerThumbnail,
+  resolveAddress,
+  memoryAddressCache,
+  MODE_CHIPS,
+  RESULT_CHIPS,
+  getSessionMode,
+  getSessionResult,
+} from './ProfileScreen';
 
 let activeDayVoiceCard = null; // { sessionId, stop() }
 
@@ -256,10 +264,85 @@ function SessionMiniCard({ session, onOpenPhoto }) {
     return `${p(h)}:${p(x.getMinutes())} ${x.getHours() < 12 ? 'AM' : 'PM'}`;
   };
 
-  const startLoc = session.startLocation ? `${session.startLocation.latitude?.toFixed(4)}, ${session.startLocation.longitude?.toFixed(4)}` : null;
-  const endLoc = session.endLocation ? `${session.endLocation.latitude?.toFixed(4)}, ${session.endLocation.longitude?.toFixed(4)}` : null;
-  const displayStart = session.startAddress || startLoc;
-  const displayEnd = session.endAddress || endLoc;
+  const [lazyStartAddress, setLazyStartAddress] = useState(() => {
+    if (session.startAddress && session.startAddress.trim()) return session.startAddress.trim();
+    const lat = session.startLocation?.latitude;
+    const lng = session.startLocation?.longitude;
+    if (lat != null && lng != null) {
+      if ((Number(lat) === 0 && Number(lng) === 0) || isNaN(Number(lat)) || isNaN(Number(lng))) {
+        return 'Address unavailable';
+      }
+      const key = `${Number(lat).toFixed(5)},${Number(lng).toFixed(5)}`;
+      return memoryAddressCache.get(key) || null;
+    }
+    return null;
+  });
+  const [lazyEndAddress, setLazyEndAddress] = useState(() => {
+    if (session.endAddress && session.endAddress.trim()) return session.endAddress.trim();
+    const lat = session.endLocation?.latitude;
+    const lng = session.endLocation?.longitude;
+    if (lat != null && lng != null) {
+      if ((Number(lat) === 0 && Number(lng) === 0) || isNaN(Number(lat)) || isNaN(Number(lng))) {
+        return 'Address unavailable';
+      }
+      const key = `${Number(lat).toFixed(5)},${Number(lng).toFixed(5)}`;
+      return memoryAddressCache.get(key) || null;
+    }
+    return null;
+  });
+
+  useEffect(() => {
+    let active = true;
+
+    // Start Location
+    if (!session.startAddress || !session.startAddress.trim()) {
+      const lat = session.startLocation?.latitude;
+      const lng = session.startLocation?.longitude;
+      if (
+        lat == null || lng == null ||
+        isNaN(Number(lat)) || isNaN(Number(lng)) ||
+        (Number(lat) === 0 && Number(lng) === 0)
+      ) {
+        if (active) setLazyStartAddress('Address unavailable');
+      } else {
+        const key = `${Number(lat).toFixed(5)},${Number(lng).toFixed(5)}`;
+        if (memoryAddressCache.has(key)) {
+          if (active) setLazyStartAddress(memoryAddressCache.get(key));
+        } else {
+          resolveAddress(lat, lng, session.sessionId, 'start').then((addr) => {
+            if (active) setLazyStartAddress(addr);
+          });
+        }
+      }
+    }
+
+    // End Location
+    if (!session.endAddress || !session.endAddress.trim()) {
+      const lat = session.endLocation?.latitude;
+      const lng = session.endLocation?.longitude;
+      if (
+        lat == null || lng == null ||
+        isNaN(Number(lat)) || isNaN(Number(lng)) ||
+        (Number(lat) === 0 && Number(lng) === 0)
+      ) {
+        if (active) setLazyEndAddress('Address unavailable');
+      } else {
+        const key = `${Number(lat).toFixed(5)},${Number(lng).toFixed(5)}`;
+        if (memoryAddressCache.has(key)) {
+          if (active) setLazyEndAddress(memoryAddressCache.get(key));
+        } else {
+          resolveAddress(lat, lng, session.sessionId, 'end').then((addr) => {
+            if (active) setLazyEndAddress(addr);
+          });
+        }
+      }
+    }
+
+    return () => { active = false; };
+  }, [session.startAddress, session.endAddress, session.startLocation, session.endLocation, session.sessionId]);
+
+  const displayStart = (session.startAddress && session.startAddress.trim()) || lazyStartAddress || 'Address unavailable';
+  const displayEnd = (session.endAddress && session.endAddress.trim()) || lazyEndAddress || 'Address unavailable';
 
   return (
     <View style={styles.miniCard}>
@@ -357,12 +440,8 @@ function SessionMiniCard({ session, onOpenPhoto }) {
         {session.vehicleNumber ? (
           <InfoRow icon="car-outline" label="Vehicle Reg" value={session.vehicleNumber} />
         ) : null}
-        {displayStart ? (
-          <InfoRow icon="location-outline" label="Start Loc" value={displayStart} wrapValue />
-        ) : null}
-        {displayEnd ? (
-          <InfoRow icon="flag-outline" label="End Loc" value={displayEnd} wrapValue />
-        ) : null}
+        <InfoRow icon="location-outline" label="Start Loc" value={displayStart || 'Address unavailable'} wrapValue />
+        <InfoRow icon="flag-outline" label="End Loc" value={displayEnd || 'Address unavailable'} wrapValue />
       </View>
     </View>
   );
