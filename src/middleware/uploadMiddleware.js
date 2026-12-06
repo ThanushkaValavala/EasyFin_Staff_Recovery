@@ -107,4 +107,33 @@ upload.safeStartWithVoice = () => (req, res, next) =>
     next();
   });
 
+// Third multer instance for speech-to-text audio only (max 2 MB, memory storage)
+const SPEECH_AUDIO_EXTS = ['.m4a', '.mp4', '.aac', '.mp3', '.wav', '.caf', '.ogg', '.webm'];
+
+const uploadSpeechAudio = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024 },
+  fileFilter(req, file, cb) {
+    const mime = (file.mimetype || '').toLowerCase();
+    const name = (file.originalname || '').toLowerCase();
+    const isAudioMime = mime.startsWith('audio/');
+    const isOctetOrMissing = !mime || mime === 'application/octet-stream';
+    const hasAudioExt = SPEECH_AUDIO_EXTS.some((ext) => name.endsWith(ext));
+
+    if (isAudioMime || (isOctetOrMissing && hasAudioExt)) {
+      return cb(null, true);
+    }
+    return cb(new Error('Only audio files (.m4a, .mp4, .aac, .mp3, .wav, .caf, .ogg, .webm) are allowed.'), false);
+  }
+});
+
+upload.safeSingleAudio = (field = 'audio') => (req, res, next) =>
+  uploadSpeechAudio.single(field)(req, res, (err) => {
+    if (!err) return next();
+    const message = err.code === 'LIMIT_FILE_SIZE'
+      ? 'Audio file is too large (max 2 MB).'
+      : err.message || 'Invalid audio file.';
+    return res.status(400).json({ success: false, message });
+  });
+
 module.exports = upload;

@@ -8,6 +8,7 @@ const { protect } = require('../middleware/authMiddleware');
 const upload = require('../middleware/uploadMiddleware');
 const flow = require('../controllers/recoveryFlowController');
 const places = require('../controllers/placesController');
+const transcribeController = require('../controllers/transcribeController');
 
 // Recovery session routes
 router.post('/start', protect, recoverySessionController.startSession);
@@ -89,5 +90,8 @@ router.get('/places/reverse', protect, places.reverseGeocode);
 
 // Reverse geocode via OpenStreetMap Nominatim (rate-limited queue, cached)
 router.get('/address', protect, flow.getAddress);
+
+// Speech-to-English translation (Sarvam AI, no audio stored)
+router.post('/transcribe', protect, upload.safeSingleAudio('audio'), transcribeController.transcribeSpeech);
 
 module.exports = router;
