@@ -55,6 +55,7 @@ app.get('/api/v1/places/search', protect, places.searchPlaces);
 app.get('/api/v1/places/reverse', protect, places.reverseGeocode);
 app.use('/api/v1/reports', reportRoutes);
 app.use('/api/v1/analytics', analyticsRoutes);
+app.use('/api/v1/forms', require('./routes/formRoutes'));
 
 // Global Error Handler
 app.use((err, req, res, next) => {

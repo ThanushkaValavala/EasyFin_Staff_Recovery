@@ -20,6 +20,13 @@ const protect = async (req, res, next) => {
     const secret = process.env.JWT_SECRET;
     const decoded = jwt.verify(token, secret);
 
+    if (decoded.purpose) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid authentication token.'
+      });
+    }
+
     const branch = decoded.branch;
     if (!branch) {
       return res.status(401).json({
