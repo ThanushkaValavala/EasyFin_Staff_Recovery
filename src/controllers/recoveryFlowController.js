@@ -106,6 +106,103 @@ const parseCustomerMetBlock = (body, hasVoice = false) => {
 };
 
 /**
+ * Parse and validate an optional recoveryForm payload (object or JSON string).
+ * Returns { ok: null } when absent (older-app compatibility),
+ *         { ok: true, recoveryForm } when valid,
+ *      or { ok: false, status: 400, message } on invalid input.
+ */
+const validateFormAmount = (value, fieldLabel) => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    return { ok: false, message: `recoveryForm.${fieldLabel} must be a non-negative number.` };
+  }
+  if (Math.floor(value) > 999999999) {
+    return { ok: false, message: `recoveryForm.${fieldLabel} cannot exceed 9 digits before the decimal point.` };
+  }
+  if (Math.abs(value * 100 - Math.round(value * 100)) > 1e-6) {
+    return { ok: false, message: `recoveryForm.${fieldLabel} can have at most 2 decimal places.` };
+  }
+  return { ok: true, value: Math.round(value * 100) / 100 };
+};
+
+const parseRecoveryForm = (raw) => {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: null };
+  }
+
+  let obj = raw;
+  if (typeof raw === 'string') {
+    try {
+      obj = JSON.parse(raw);
+    } catch (_e) {
+      return { ok: false, status: 400, message: 'recoveryForm must be valid JSON.' };
+    }
+  }
+
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    return { ok: false, status: 400, message: 'recoveryForm must be an object.' };
+  }
+
+  if (
+    typeof obj.visitsCount !== 'number' ||
+    !Number.isInteger(obj.visitsCount) ||
+    obj.visitsCount < 0 ||
+    obj.visitsCount > 99
+  ) {
+    return { ok: false, status: 400, message: 'recoveryForm.visitsCount must be an integer between 0 and 99.' };
+  }
+
+  if (
+    typeof obj.visitsMetCount !== 'number' ||
+    !Number.isInteger(obj.visitsMetCount) ||
+    obj.visitsMetCount < 0 ||
+    obj.visitsMetCount > obj.visitsCount
+  ) {
+    return { ok: false, status: 400, message: 'recoveryForm.visitsMetCount must be an integer between 0 and visitsCount.' };
+  }
+
+  const colRes = validateFormAmount(obj.amountCollected, 'amountCollected');
+  if (!colRes.ok) return { ok: false, status: 400, message: colRes.message };
+
+  const promRes = validateFormAmount(obj.promisedAmount, 'promisedAmount');
+  if (!promRes.ok) return { ok: false, status: 400, message: promRes.message };
+
+  if (typeof obj.nextVisitDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(obj.nextVisitDate)) {
+    return { ok: false, status: 400, message: 'recoveryForm.nextVisitDate must be in YYYY-MM-DD format.' };
+  }
+  const [y, m, d] = obj.nextVisitDate.split('-').map((n) => parseInt(n, 10));
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+    return { ok: false, status: 400, message: 'recoveryForm.nextVisitDate must be a valid calendar date.' };
+  }
+
+  if (typeof obj.addressNotFound !== 'boolean') {
+    return { ok: false, status: 400, message: 'recoveryForm.addressNotFound must be a boolean.' };
+  }
+
+  let submittedAt = new Date();
+  if (obj.submittedAt !== undefined && obj.submittedAt !== null && obj.submittedAt !== '') {
+    const subDate = new Date(obj.submittedAt);
+    if (isNaN(subDate.getTime())) {
+      return { ok: false, status: 400, message: 'recoveryForm.submittedAt must be a valid date.' };
+    }
+    submittedAt = subDate;
+  }
+
+  return {
+    ok: true,
+    recoveryForm: {
+      visitsCount: obj.visitsCount,
+      visitsMetCount: obj.visitsMetCount,
+      amountCollected: colRes.value,
+      nextVisitDate: obj.nextVisitDate,
+      promisedAmount: promRes.value,
+      addressNotFound: obj.addressNotFound,
+      submittedAt,
+    },
+  };
+};
+
+/**
  * Save a speedometer image. Try Supabase first; fall back to MongoDB binary.
  * Never throws — on Supabase failure falls back silently to mongo buffer storage.
  */
@@ -494,6 +591,10 @@ exports.finishSession = async (req, res) => {
     const cmBlock = parseCustomerMetBlock(req.body, hasVoice);
     if (cmBlock.ok === false) return fail(res, cmBlock.status, cmBlock.message);
 
+    // ── recoveryForm block (optional for older apps) ──────────────────────────
+    const rfBlock = parseRecoveryForm(req.body.recoveryForm);
+    if (rfBlock.ok === false) return fail(res, rfBlock.status, rfBlock.message);
+
     // Older-app path: customerMet absent → remarks required
     const remarks = String(req.body.remarks || '').trim();
     if (cmBlock.ok === null && !remarks) return fail(res, 400, 'Remarks are required.');
@@ -600,6 +701,7 @@ exports.finishSession = async (req, res) => {
 
     const finalLocation = rules.pickLocation(endLocation);
     if (finalLocation) session.endLocation = finalLocation;
+    if (rfBlock.ok === true) session.recoveryForm = rfBlock.recoveryForm;
     await session.save();
 
     if (req.models && req.models.Customer) {
@@ -664,6 +766,10 @@ exports.finishSessionWalk = async (req, res) => {
     // ── customerMet block ─────────────────────────────────────────────────────
     const cmBlock = parseCustomerMetBlock(req.body, hasVoice);
     if (cmBlock.ok === false) return fail(res, cmBlock.status, cmBlock.message);
+
+    // ── recoveryForm block (optional for older apps) ──────────────────────────
+    const rfBlock = parseRecoveryForm(req.body.recoveryForm);
+    if (rfBlock.ok === false) return fail(res, rfBlock.status, rfBlock.message);
 
     const remarks = String(req.body.remarks || '').trim();
     if (cmBlock.ok === null && !remarks) return fail(res, 400, 'Remarks are required.');
@@ -767,6 +873,7 @@ exports.finishSessionWalk = async (req, res) => {
 
     const finalLocation = rules.pickLocation(endLocation);
     if (finalLocation) session.endLocation = finalLocation;
+    if (rfBlock.ok === true) session.recoveryForm = rfBlock.recoveryForm;
     await session.save();
 
     if (req.models && req.models.Customer) {
@@ -893,6 +1000,10 @@ exports.syncOfflineSession = async (req, res) => {
       const cmBlock1 = parseCustomerMetBlock(body, hasVoice);
       if (cmBlock1.ok === false) return fail(res, cmBlock1.status, cmBlock1.message);
 
+      // ── recoveryForm block (optional for older apps) ──────────────────────
+      const rfBlock1 = parseRecoveryForm(body.recoveryForm);
+      if (rfBlock1.ok === false) return fail(res, rfBlock1.status, rfBlock1.message);
+
       const remarks = String(body.remarks || body.rawRemarks || existing.remarks || '').trim();
       if (cmBlock1.ok === null && !remarks) return fail(res, 400, 'Customer visit remarks are required.');
 
@@ -972,6 +1083,7 @@ exports.syncOfflineSession = async (req, res) => {
 
       const finalLoc = rules.pickLocation(endLoc);
       if (finalLoc) existing.endLocation = finalLoc;
+      if (rfBlock1.ok === true) existing.recoveryForm = rfBlock1.recoveryForm;
 
       await existing.save();
 
@@ -1028,6 +1140,10 @@ exports.syncOfflineSession = async (req, res) => {
     // ── customerMet block ─────────────────────────────────────────────────
     const cmBlock2 = parseCustomerMetBlock(body, hasVoice);
     if (cmBlock2.ok === false) return fail(res, cmBlock2.status, cmBlock2.message);
+
+    // ── recoveryForm block (optional for older apps) ──────────────────────
+    const rfBlock2 = parseRecoveryForm(body.recoveryForm);
+    if (rfBlock2.ok === false) return fail(res, rfBlock2.status, rfBlock2.message);
 
     const remarks = String(body.remarks || body.rawRemarks || '').trim();
     if (cmBlock2.ok === null && !remarks) return fail(res, 400, 'Customer visit remarks are required.');
@@ -1128,6 +1244,9 @@ exports.syncOfflineSession = async (req, res) => {
       if (body.voiceDurationSeconds !== undefined) {
         createPayload.voiceDurationSeconds = Number(body.voiceDurationSeconds) || 0;
       }
+    }
+    if (rfBlock2.ok === true) {
+      createPayload.recoveryForm = rfBlock2.recoveryForm;
     }
 
     const session = await RecoverySession.create({

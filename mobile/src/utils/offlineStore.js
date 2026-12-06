@@ -332,6 +332,9 @@ export async function syncPendingSessions() {
                 const nmr = session.notMetReason || session.visitRemarks || '';
                 if (nmr) base.notMetReason = nmr;
               }
+              if (session.recoveryForm) {
+                base.recoveryForm = JSON.stringify(session.recoveryForm);
+              }
               return base;
             })();
 
@@ -426,6 +429,9 @@ export async function syncPendingSessions() {
               const nmr = session.notMetReason || session.visitRemarks || '';
               if (nmr) base.notMetReason = nmr;
             }
+            if (session.recoveryForm) {
+              base.recoveryForm = JSON.stringify(session.recoveryForm);
+            }
             return base;
           })();
           await apiUploadFiles(
@@ -460,7 +466,7 @@ export async function syncPendingSessions() {
             // Never delete local voice file until server confirms; upload together with metadata
             await apiUploadFiles('/recovery/sync', {
               ...(() => {
-                const { voiceUri: _v, startPhotoUri: _sp, endPhotoUri: _ep, ...rest } = session;
+                const { voiceUri: _v, startPhotoUri: _sp, endPhotoUri: _ep, recoveryForm: _rf, ...rest } = session;
                 return rest;
               })(),
               vehicleType: mode,
@@ -478,6 +484,7 @@ export async function syncPendingSessions() {
               voiceDurationSeconds: String(session.voiceDurationSeconds || 0),
               startLocation: JSON.stringify(session.startLocation || null),
               endLocation: JSON.stringify(session.endLocation || null),
+              ...(session.recoveryForm ? { recoveryForm: JSON.stringify(session.recoveryForm) } : {}),
             }, { voice: toFileUri(session.voiceUri) });
             try {
               await copyRecordingToCache(session.sessionId || session.deviceSessionId, session.voiceUri);
@@ -503,6 +510,9 @@ export async function syncPendingSessions() {
               walkSyncPayload.customerMet = false;
               const nmr = session.notMetReason || session.visitRemarks;
               if (nmr) walkSyncPayload.notMetReason = nmr;
+            }
+            if (session.recoveryForm) {
+              walkSyncPayload.recoveryForm = session.recoveryForm;
             }
             await apiPost('/recovery/sync', walkSyncPayload);
           }

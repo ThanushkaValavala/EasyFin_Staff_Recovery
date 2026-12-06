@@ -80,7 +80,22 @@ const recoverySessionSchema = new mongoose.Schema(
     plannedNames: [{ type: String }],
     voicePath: { type: String, default: '' },
     voiceDurationSeconds: { type: Number },
-    visitRemarks: { type: String, default: '' }
+    visitRemarks: { type: String, default: '' },
+    recoveryForm: {
+      type: new mongoose.Schema(
+        {
+          visitsCount: { type: Number },
+          visitsMetCount: { type: Number },
+          amountCollected: { type: Number },
+          nextVisitDate: { type: String },
+          promisedAmount: { type: Number },
+          addressNotFound: { type: Boolean },
+          submittedAt: { type: Date }
+        },
+        { _id: false }
+      ),
+      default: undefined
+    }
   },
   { timestamps: true }
 );

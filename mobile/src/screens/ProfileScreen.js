@@ -12,6 +12,7 @@ import { API_URL } from '../config';
 import { BADGE_COLORS } from '../utils/nlpSummarizer';
 import { cacheHistory, getCachedHistory, getPendingSessions, syncPendingSessions, getCachedAudio } from '../utils/offlineStore';
 import { VOICE_NOTES_ENABLED } from '../config/features';
+import { buildUpcomingVisitReminder, formatRs, formatShortDate } from '../utils/recoveryForm';
 
 let activeProfileVoiceCard = null; // { sessionId, stop() }
 
@@ -731,6 +732,43 @@ function SessionCard({ session }) {
         </View>
       ) : null}
 
+      {/* Recovery form block under Met / Not met block */}
+      {session.recoveryForm && typeof session.recoveryForm === 'object' && session.recoveryForm.visitsCount != null ? (
+        <View style={styles.recoveryFormBlock}>
+          <Text style={styles.recoveryFormBlockTitle}>Recovery form</Text>
+          <View style={styles.recoveryFormRow}>
+            <Text style={styles.recoveryFormLabel}>Visits</Text>
+            <Text style={styles.recoveryFormValue}>
+              {session.recoveryForm.visitsCount} (met on {session.recoveryForm.visitsMetCount ?? 0})
+            </Text>
+          </View>
+          <View style={styles.recoveryFormRow}>
+            <Text style={styles.recoveryFormLabel}>Amount collected</Text>
+            <Text style={styles.recoveryFormValue}>
+              {formatRs(session.recoveryForm.amountCollected)}
+            </Text>
+          </View>
+          <View style={styles.recoveryFormRow}>
+            <Text style={styles.recoveryFormLabel}>Next visit</Text>
+            <Text style={styles.recoveryFormValue}>
+              {formatShortDate(session.recoveryForm.nextVisitDate) || '-'}
+            </Text>
+          </View>
+          <View style={styles.recoveryFormRow}>
+            <Text style={styles.recoveryFormLabel}>Promised amount</Text>
+            <Text style={styles.recoveryFormValue}>
+              {formatRs(session.recoveryForm.promisedAmount)}
+            </Text>
+          </View>
+          <View style={styles.recoveryFormRow}>
+            <Text style={styles.recoveryFormLabel}>Address not found</Text>
+            <Text style={styles.recoveryFormValue}>
+              {session.recoveryForm.addressNotFound ? 'Yes' : 'No'}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+
       {/* Voice note row under Met / Not met block */}
       {VOICE_NOTES_ENABLED && hasVoice ? (
         <View style={styles.voiceNoteRow}>
@@ -944,6 +982,12 @@ export default function ProfileScreen({ navigation }) {
   const [selectedMode, setSelectedMode] = useState('All');
   const [selectedResult, setSelectedResult] = useState('All');
   const [expandedDays, setExpandedDays] = useState({});
+  const [reminderExpanded, setReminderExpanded] = useState(false);
+
+  const upcomingReminder = useMemo(
+    () => buildUpcomingVisitReminder(allSessions),
+    [allSessions]
+  );
 
   function handleChip(chip) {
     setSelectedChip(chip);
@@ -1158,6 +1202,90 @@ export default function ProfileScreen({ navigation }) {
           <Text style={styles.logoutBtnText}>Sign Out</Text>
         </TouchableOpacity>
       </View>
+
+      {/* Upcoming Next-Visit Reminder Strip */}
+      {upcomingReminder ? (
+        <View
+          style={[
+            styles.reminderStrip,
+            upcomingReminder.nearest.isToday && styles.reminderStripToday,
+          ]}
+        >
+          <View style={styles.reminderMainRow}>
+            <View
+              style={[
+                styles.reminderIconWrap,
+                upcomingReminder.nearest.isToday && styles.reminderIconWrapToday,
+              ]}
+            >
+              <Ionicons
+                name="notifications"
+                size={18}
+                color={upcomingReminder.nearest.isToday ? '#EA580C' : '#D97706'}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <View style={styles.reminderDateRow}>
+                <Text
+                  style={[
+                    styles.reminderDateText,
+                    upcomingReminder.nearest.isToday && styles.reminderDateTextToday,
+                  ]}
+                >
+                  Date to visit: {upcomingReminder.nearest.formattedDate}
+                </Text>
+                {upcomingReminder.nearest.isToday ? (
+                  <View style={styles.reminderTodayBadge}>
+                    <Text style={styles.reminderTodayText}>Today</Text>
+                  </View>
+                ) : null}
+              </View>
+              {upcomingReminder.nearest.namesText ? (
+                <Text
+                  style={[
+                    styles.reminderNamesText,
+                    upcomingReminder.nearest.isToday && styles.reminderNamesTextToday,
+                  ]}
+                >
+                  {upcomingReminder.nearest.namesText}
+                </Text>
+              ) : null}
+            </View>
+            {upcomingReminder.moreCount > 0 ? (
+              <TouchableOpacity
+                style={[
+                  styles.reminderMoreBtn,
+                  upcomingReminder.nearest.isToday && styles.reminderMoreBtnToday,
+                ]}
+                onPress={() => setReminderExpanded((prev) => !prev)}
+                activeOpacity={0.7}
+              >
+                <Text
+                  style={[
+                    styles.reminderMoreText,
+                    upcomingReminder.nearest.isToday && styles.reminderMoreTextToday,
+                  ]}
+                >
+                  {reminderExpanded ? 'Hide' : `+${upcomingReminder.moreCount} more`}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+
+          {reminderExpanded && upcomingReminder.others.length > 0 ? (
+            <View style={styles.reminderExpandedList}>
+              {upcomingReminder.others.map((item) => (
+                <View key={item.dateKey} style={styles.reminderOtherRow}>
+                  <Text style={styles.reminderOtherDate}>{item.formattedDate}</Text>
+                  {item.namesText ? (
+                    <Text style={styles.reminderOtherNames}>{item.namesText}</Text>
+                  ) : null}
+                </View>
+              ))}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
 
       {/* Sync Bar if pending sessions exist */}
       {pendingSessions.length > 0 ? (
@@ -1688,5 +1816,150 @@ const styles = StyleSheet.create({
   modalFullImage: {
     width: '100%',
     height: '100%',
+  },
+
+  // Recovery form block inside SessionCard
+  recoveryFormBlock: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 8,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginBottom: 12,
+    gap: 4,
+  },
+  recoveryFormBlockTitle: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748B',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: 4,
+  },
+  recoveryFormRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  recoveryFormLabel: {
+    fontSize: 12,
+    color: '#64748B',
+    fontWeight: '500',
+  },
+  recoveryFormValue: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+
+  // Upcoming next-visit reminder strip
+  reminderStrip: {
+    backgroundColor: '#FFFBEB',
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    marginBottom: 16,
+  },
+  reminderStripToday: {
+    backgroundColor: '#FFEDD5',
+    borderColor: '#FB923C',
+  },
+  reminderMainRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  reminderIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#FEF3C7',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  reminderIconWrapToday: {
+    backgroundColor: '#FED7AA',
+  },
+  reminderDateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  reminderDateText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#92400E',
+  },
+  reminderDateTextToday: {
+    color: '#9A3412',
+  },
+  reminderTodayBadge: {
+    backgroundColor: '#EA580C',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  reminderTodayText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    textTransform: 'uppercase',
+  },
+  reminderNamesText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#B45309',
+    marginTop: 2,
+  },
+  reminderNamesTextToday: {
+    color: '#C2410C',
+  },
+  reminderMoreBtn: {
+    marginLeft: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+  },
+  reminderMoreBtnToday: {
+    backgroundColor: '#FED7AA',
+    borderColor: '#FB923C',
+  },
+  reminderMoreText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#92400E',
+  },
+  reminderMoreTextToday: {
+    color: '#9A3412',
+  },
+  reminderExpandedList: {
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#FDE68A',
+    gap: 6,
+  },
+  reminderOtherRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  reminderOtherDate: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#92400E',
+  },
+  reminderOtherNames: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '500',
+    color: '#B45309',
+    textAlign: 'right',
   },
 });

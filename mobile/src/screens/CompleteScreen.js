@@ -14,6 +14,13 @@ import { formatDistance, formatDuration } from '../utils/geo';
 import { savePendingSession, copyRecordingToCache } from '../utils/offlineStore';
 import { checkHasNumbers } from '../utils/speedometerCheck';
 import { VOICE_NOTES_ENABLED, ROUTE_SNAPSHOT_ENABLED } from '../config/features';
+import RecoveryFormModal from '../components/RecoveryFormModal';
+import {
+  INITIAL_RECOVERY_FORM_DRAFT,
+  computeCompleteScreenState,
+  formatRs,
+  formatShortDate,
+} from '../utils/recoveryForm';
 
 const MapsModule = ROUTE_SNAPSHOT_ENABLED ? require('react-native-maps') : null;
 
@@ -512,6 +519,11 @@ export default function CompleteScreen({ route, navigation }) {
   const [visitRemarks, setVisitRemarks] = useState('');
   const [metAt, setMetAt] = useState('');
 
+  // ── Recovery form popup state ─────────────────────────────────────────────
+  const [formModalVisible, setFormModalVisible] = useState(false);
+  const [formDraft, setFormDraft] = useState({ ...INITIAL_RECOVERY_FORM_DRAFT });
+  const [recoveryForm, setRecoveryForm] = useState(null);
+
   useEffect(() => {
     describe(startLocation).then(setStartText);
     describe(endLocation).then(setEndText);
@@ -620,26 +632,22 @@ export default function CompleteScreen({ route, navigation }) {
   const optionChosen = customerMet !== null;
   const remarksValid = trimmedRemarks.length > 0;
 
-  const canEndRecovery = (
-    !submitting &&
-    photoCheckIdle &&
-    hasEndPhoto &&
-    optionChosen &&
-    (customerMet === true ? hasValidNames : true) &&
-    remarksValid
-  );
+  const {
+    canFillForm,
+    canEndRecovery,
+    missingText: missingValidationText,
+  } = computeCompleteScreenState({
+    submitting,
+    checkingPhoto,
+    needsEndPhoto,
+    hasEndPhoto,
+    customerMet,
+    visitedNames,
+    visitRemarks,
+    recoveryForm,
+  });
 
-  const getMissingValidationText = () => {
-    if (submitting) return '';
-    if (checkingPhoto) return 'Checking speedometer photo...';
-    if (needsEndPhoto && !toFileUri(photo)) return 'Capture ending speedometer photo to proceed';
-    if (customerMet === null) return 'Select Visited or Not visited to proceed';
-    if (customerMet === true && !visitedNames.some((n) => n.trim().length > 0)) {
-      return 'Enter at least one name to proceed';
-    }
-    if (!trimmedRemarks) return 'Add remarks to continue';
-    return '';
-  };
+  const getMissingValidationText = () => missingValidationText;
 
   const handleFinishSuccess = () => {
     done.current = true;
@@ -669,6 +677,10 @@ export default function CompleteScreen({ route, navigation }) {
     }
     if (!visitRemarks.trim()) {
       Alert.alert('Remarks Required', 'Please enter visit remarks.');
+      return;
+    }
+    if (!recoveryForm) {
+      Alert.alert('Form Required', 'Please fill and submit the recovery form.');
       return;
     }
     const rawVoiceUri = VOICE_NOTES_ENABLED ? (customerMet ? voiceUri : notMetVoiceUri) : null;
@@ -800,6 +812,7 @@ export default function CompleteScreen({ route, navigation }) {
           endLongitude: endLng,
           endAccuracy: endAcc,
           nlpDetails: nlpDetailsStr,
+          recoveryForm,
         });
       } else {
         // Multipart: photo and/or voice
@@ -829,6 +842,7 @@ export default function CompleteScreen({ route, navigation }) {
           endAccuracy: endAcc != null ? String(endAcc) : '',
           nlpDetails: nlpDetailsStr,
           voiceDurationSeconds: activeVoiceUri ? String(activeVoiceDuration) : '',
+          recoveryForm: JSON.stringify(recoveryForm),
         };
 
         const filesMap = {};
@@ -904,6 +918,7 @@ export default function CompleteScreen({ route, navigation }) {
             customerNames,
             metAt: metAt.trim() || null,
             notMetReason: customerMet ? null : (finalNotMetReason || null),
+            recoveryForm,
             points: allPoints || [],
             _syncStatus: 'PENDING',
           });
@@ -1193,6 +1208,40 @@ export default function CompleteScreen({ route, navigation }) {
           ) : null}
         </View>
 
+        {/* ── RECOVERY FORM SECTION ──────────────────────────────────────── */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>3. Recovery Form *</Text>
+          {recoveryForm ? (
+            <View style={styles.formSubmittedBox}>
+              <View style={styles.formSubmittedHeader}>
+                <View style={styles.formSubmittedTitleRow}>
+                  <Ionicons name="checkmark-circle" size={18} color="#059669" style={{ marginRight: 6 }} />
+                  <Text style={styles.formSubmittedTitle}>Form submitted</Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setFormModalVisible(true)}
+                  activeOpacity={0.7}
+                >
+                  <Text style={styles.editFormLink}>Edit form</Text>
+                </TouchableOpacity>
+              </View>
+              <Text style={styles.formSubmittedSummary}>
+                Visits: {recoveryForm.visitsCount} (met on {recoveryForm.visitsMetCount}) · Collected: {formatRs(recoveryForm.amountCollected)} · Next visit: {formatShortDate(recoveryForm.nextVisitDate)} · Promised: {formatRs(recoveryForm.promisedAmount)} · Address not found: {recoveryForm.addressNotFound ? 'Yes' : 'No'}
+              </Text>
+            </View>
+          ) : (
+            <TouchableOpacity
+              style={[styles.fillFormBtn, !canFillForm && styles.btnDisabled]}
+              onPress={() => setFormModalVisible(true)}
+              disabled={!canFillForm}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="document-text-outline" size={20} color="#FFFFFF" style={{ marginRight: 8 }} />
+              <Text style={styles.fillFormBtnText}>Fill form (required)</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
         {/* ── END RECOVERY BUTTON ──────────────────────────────────────────── */}
         <View style={styles.actionSection}>
           <TouchableOpacity
@@ -1260,6 +1309,17 @@ export default function CompleteScreen({ route, navigation }) {
           </View>
         ) : null}
       </ScrollView>
+
+      <RecoveryFormModal
+        visible={formModalVisible}
+        draft={formDraft}
+        onChangeDraft={setFormDraft}
+        onSubmit={(val) => {
+          setRecoveryForm(val);
+          setFormModalVisible(false);
+        }}
+        onClose={() => setFormModalVisible(false)}
+      />
     </KeyboardAvoidingView>
   );
 }
@@ -1432,4 +1492,21 @@ const styles = StyleSheet.create({
     fontSize: 12, color: '#64748B', textAlign: 'center', marginTop: 10,
     fontWeight: '500', lineHeight: 17,
   },
+  fillFormBtn: {
+    backgroundColor: '#0F766E', height: 50, borderRadius: 12,
+    flexDirection: 'row', justifyContent: 'center', alignItems: 'center',
+  },
+  fillFormBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  formSubmittedBox: {
+    backgroundColor: '#F0FDF4', borderRadius: 12, padding: 14,
+    borderWidth: 1.5, borderColor: '#86EFAC',
+  },
+  formSubmittedHeader: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    marginBottom: 6,
+  },
+  formSubmittedTitleRow: { flexDirection: 'row', alignItems: 'center' },
+  formSubmittedTitle: { fontSize: 14, fontWeight: '800', color: '#15803D' },
+  editFormLink: { fontSize: 13, fontWeight: '700', color: '#2563EB', textDecorationLine: 'underline' },
+  formSubmittedSummary: { fontSize: 12, color: '#166534', lineHeight: 18, fontWeight: '500' },
 });
