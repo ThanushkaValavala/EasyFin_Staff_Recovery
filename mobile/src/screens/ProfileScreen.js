@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, RefreshControl, Alert, TextInput, Modal, Image, Platform,
+  ActivityIndicator, RefreshControl, Alert, TextInput, Modal, Image, Platform, Linking,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
@@ -465,6 +465,29 @@ function SessionCard({ session }) {
   const [voiceError, setVoiceError] = useState(false);
   const cardPlayerRef = useRef(null);
 
+  // Recovery form PDF download
+  const [formDownloading, setFormDownloading] = useState(false);
+  const [formDownloadStatus, setFormDownloadStatus] = useState(null);
+
+  const handleDownloadForm = async () => {
+    if (formDownloading || isPending || !session.sessionId) return;
+    setFormDownloading(true);
+    setFormDownloadStatus(null);
+    try {
+      const res = await apiGet(`/forms/sessions/${encodeURIComponent(session.sessionId)}/link`);
+      const url = res?.url;
+      if (!url || typeof url !== 'string') {
+        throw new Error('Missing download link');
+      }
+      await Linking.openURL(url);
+      setFormDownloadStatus('success');
+    } catch (_err) {
+      setFormDownloadStatus('error');
+    } finally {
+      setFormDownloading(false);
+    }
+  };
+
   const stopVoicePlayback = useCallback(() => {
     if (cardPlayerRef.current) {
       try {
@@ -765,6 +788,43 @@ function SessionCard({ session }) {
             <Text style={styles.recoveryFormValue}>
               {session.recoveryForm.addressNotFound ? 'Yes' : 'No'}
             </Text>
+          </View>
+          <View style={styles.recoveryFormFooter}>
+            {isPending || !session.sessionId ? (
+              <Text style={styles.recoveryFormPendingText}>Available after sync</Text>
+            ) : (
+              <>
+                <TouchableOpacity
+                  style={styles.recoveryFormDownloadBtn}
+                  onPress={handleDownloadForm}
+                  disabled={formDownloading}
+                  activeOpacity={0.7}
+                >
+                  {formDownloading ? (
+                    <ActivityIndicator size="small" color="#2563EB" />
+                  ) : (
+                    <>
+                      <Ionicons
+                        name="download-outline"
+                        size={16}
+                        color="#2563EB"
+                        style={{ marginRight: 6 }}
+                      />
+                      <Text style={styles.recoveryFormDownloadBtnText}>Download form</Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+                {formDownloadStatus === 'success' ? (
+                  <Text style={styles.recoveryFormDownloadSuccess}>
+                    Your form is downloading. Check your notifications or Downloads.
+                  </Text>
+                ) : formDownloadStatus === 'error' ? (
+                  <Text style={styles.recoveryFormDownloadError}>
+                    Could not download the form. Please try again.
+                  </Text>
+                ) : null}
+              </>
+            )}
           </View>
         </View>
       ) : null}
@@ -1850,6 +1910,45 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#0F172A',
+  },
+  recoveryFormFooter: {
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    alignItems: 'flex-start',
+  },
+  recoveryFormDownloadBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#EFF6FF',
+    borderRadius: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  recoveryFormDownloadBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#2563EB',
+  },
+  recoveryFormPendingText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#92400E',
+  },
+  recoveryFormDownloadSuccess: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#15803D',
+    marginTop: 6,
+  },
+  recoveryFormDownloadError: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#DC2626',
+    marginTop: 6,
   },
 
   // Upcoming next-visit reminder strip
