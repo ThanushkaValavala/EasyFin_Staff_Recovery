@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Modal,
   View,
@@ -18,6 +18,7 @@ import {
   shouldShowVisitsMetField,
   validateRecoveryForm,
 } from '../utils/recoveryForm';
+import { useKeyboardInset, scrollInputIntoView } from '../utils/keyboardInset';
 
 export default function RecoveryFormModal({
   visible,
@@ -28,13 +29,52 @@ export default function RecoveryFormModal({
 }) {
   const [errors, setErrors] = useState({});
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const keyboardHeight = useKeyboardInset();
+  const scrollViewRef = useRef(null);
+  const scrollYRef = useRef(0);
+  const focusedInputRef = useRef(null);
+  const visitsCountInputRef = useRef(null);
+  const visitsMetCountInputRef = useRef(null);
+  const amountCollectedInputRef = useRef(null);
+  const promisedAmountInputRef = useRef(null);
+
+  const scrollFocusedIntoView = (kbHeight, inputRef) => {
+    if (!inputRef || kbHeight <= 0) return;
+    requestAnimationFrame(() => {
+      scrollInputIntoView(scrollViewRef, inputRef, kbHeight, 24, {
+        scrollY: scrollYRef.current,
+      });
+    });
+  };
 
   useEffect(() => {
     if (visible) {
       setErrors({});
       setCalendarOpen(false);
+    } else {
+      focusedInputRef.current = null;
+      scrollYRef.current = 0;
     }
   }, [visible]);
+
+  useEffect(() => {
+    if (visible && keyboardHeight > 0 && focusedInputRef.current) {
+      scrollFocusedIntoView(keyboardHeight, focusedInputRef.current);
+    }
+  }, [keyboardHeight, visible]);
+
+  const handleInputFocus = (inputRef) => {
+    focusedInputRef.current = inputRef;
+    if (keyboardHeight > 0) {
+      scrollFocusedIntoView(keyboardHeight, inputRef);
+    }
+  };
+
+  const handleInputBlur = (inputRef) => {
+    if (focusedInputRef.current === inputRef) {
+      focusedInputRef.current = null;
+    }
+  };
 
   const updateField = (field, value) => {
     const next = { ...draft, [field]: value };
@@ -80,7 +120,7 @@ export default function RecoveryFormModal({
     >
       <View style={styles.backdrop}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.keyboardAvoid}
         >
           <View style={styles.sheet}>
@@ -102,18 +142,35 @@ export default function RecoveryFormModal({
             </View>
 
             <ScrollView
+              ref={scrollViewRef}
               style={styles.scroll}
-              contentContainerStyle={styles.scrollContent}
+              contentContainerStyle={[
+                styles.scrollContent,
+                Platform.OS !== 'ios' &&
+                  keyboardHeight > 0 && { paddingBottom: Math.max(24, keyboardHeight) },
+              ]}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
+              onScroll={(e) => {
+                scrollYRef.current = e?.nativeEvent?.contentOffset?.y || 0;
+              }}
+              scrollEventThrottle={16}
+              onLayout={() => {
+                if (visible && keyboardHeight > 0 && focusedInputRef.current) {
+                  scrollFocusedIntoView(keyboardHeight, focusedInputRef.current);
+                }
+              }}
             >
               {/* 1. Number of visits for the customer */}
               <View style={styles.fieldGroup}>
                 <Text style={styles.label}>Number of visits for the customer *</Text>
                 <TextInput
+                  ref={visitsCountInputRef}
                   style={[styles.input, errors.visitsCount && styles.inputError]}
                   value={draft.visitsCount}
                   onChangeText={(t) => updateField('visitsCount', t.replace(/[^0-9]/g, ''))}
+                  onFocus={() => handleInputFocus(visitsCountInputRef)}
+                  onBlur={() => handleInputBlur(visitsCountInputRef)}
                   placeholder="0 to 99"
                   placeholderTextColor="#94A3B8"
                   keyboardType="number-pad"
@@ -129,9 +186,12 @@ export default function RecoveryFormModal({
                 <View style={styles.fieldGroup}>
                   <Text style={styles.label}>Number of visits when the customer was met *</Text>
                   <TextInput
+                    ref={visitsMetCountInputRef}
                     style={[styles.input, errors.visitsMetCount && styles.inputError]}
                     value={draft.visitsMetCount}
                     onChangeText={(t) => updateField('visitsMetCount', t.replace(/[^0-9]/g, ''))}
+                    onFocus={() => handleInputFocus(visitsMetCountInputRef)}
+                    onBlur={() => handleInputBlur(visitsMetCountInputRef)}
                     placeholder={`0 to ${draft.visitsCount}`}
                     placeholderTextColor="#94A3B8"
                     keyboardType="number-pad"
@@ -147,9 +207,12 @@ export default function RecoveryFormModal({
               <View style={styles.fieldGroup}>
                 <Text style={styles.label}>Amount collected (Rs) *</Text>
                 <TextInput
+                  ref={amountCollectedInputRef}
                   style={[styles.input, errors.amountCollected && styles.inputError]}
                   value={draft.amountCollected}
                   onChangeText={(t) => updateField('amountCollected', t)}
+                  onFocus={() => handleInputFocus(amountCollectedInputRef)}
+                  onBlur={() => handleInputBlur(amountCollectedInputRef)}
                   placeholder="e.g. 500"
                   placeholderTextColor="#94A3B8"
                   keyboardType="decimal-pad"
@@ -187,9 +250,12 @@ export default function RecoveryFormModal({
               <View style={styles.fieldGroup}>
                 <Text style={styles.label}>How much did the customer promise to pay (Rs)? *</Text>
                 <TextInput
+                  ref={promisedAmountInputRef}
                   style={[styles.input, errors.promisedAmount && styles.inputError]}
                   value={draft.promisedAmount}
                   onChangeText={(t) => updateField('promisedAmount', t)}
+                  onFocus={() => handleInputFocus(promisedAmountInputRef)}
+                  onBlur={() => handleInputBlur(promisedAmountInputRef)}
                   placeholder="e.g. 2000"
                   placeholderTextColor="#94A3B8"
                   keyboardType="decimal-pad"

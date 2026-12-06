@@ -18,6 +18,11 @@ import { VOICE_NOTES_ENABLED, ROUTE_SNAPSHOT_ENABLED, SPEECH_TO_TEXT_ENABLED } f
 import SpeechToEnglish, { appendRemarksText } from '../components/SpeechToEnglish';
 import RecoveryFormModal from '../components/RecoveryFormModal';
 import {
+  useKeyboardInset,
+  scrollInputIntoView,
+  estimateCaretOffsetY,
+} from '../utils/keyboardInset';
+import {
   INITIAL_RECOVERY_FORM_DRAFT,
   computeCompleteScreenState,
   formatRs,
@@ -481,6 +486,14 @@ export default function CompleteScreen({ route, navigation }) {
   const done = useRef(false);
   const scrollViewRef = useRef(null);
   const mapRef = useRef(null);
+  const keyboardHeight = useKeyboardInset();
+  const focusedInputRef = useRef(null);
+  const focusedFieldRef = useRef(null);
+  const nameInputRefs = useRef({});
+  const remarksInputRef = useRef(null);
+  const remarksBoxHeightRef = useRef(0);
+  const remarksSelectionEndRef = useRef(null);
+  const scrollYRef = useRef(0);
 
   const takeRouteSnapshot = async () => {
     if (!ROUTE_SNAPSHOT_ENABLED) return null;
@@ -557,6 +570,42 @@ export default function CompleteScreen({ route, navigation }) {
   const [formModalVisible, setFormModalVisible] = useState(false);
   const [formDraft, setFormDraft] = useState({ ...INITIAL_RECOVERY_FORM_DRAFT });
   const [recoveryForm, setRecoveryForm] = useState(null);
+
+  const scrollFocusedIntoView = (kbHeight, inputEl, fieldKey) => {
+    if (!inputEl || kbHeight <= 0) return;
+    const options = { scrollY: scrollYRef.current };
+    if (fieldKey === 'remarks' && remarksBoxHeightRef.current > 0) {
+      options.caretOffsetY = estimateCaretOffsetY(
+        visitRemarksRef.current,
+        remarksSelectionEndRef.current,
+        remarksBoxHeightRef.current
+      );
+    }
+    requestAnimationFrame(() => {
+      scrollInputIntoView(scrollViewRef, inputEl, kbHeight, 24, options);
+    });
+  };
+
+  useEffect(() => {
+    if (keyboardHeight > 0 && focusedInputRef.current) {
+      scrollFocusedIntoView(keyboardHeight, focusedInputRef.current, focusedFieldRef.current);
+    }
+  }, [keyboardHeight]);
+
+  const handleInputFocus = (inputEl, fieldKey) => {
+    focusedInputRef.current = inputEl;
+    focusedFieldRef.current = fieldKey;
+    if (keyboardHeight > 0) {
+      scrollFocusedIntoView(keyboardHeight, inputEl, fieldKey);
+    }
+  };
+
+  const handleInputBlur = (inputEl) => {
+    if (focusedInputRef.current === inputEl) {
+      focusedInputRef.current = null;
+      focusedFieldRef.current = null;
+    }
+  };
 
   useEffect(() => {
     describe(startLocation).then(setStartText);
@@ -1026,14 +1075,21 @@ export default function CompleteScreen({ route, navigation }) {
   return (
     <KeyboardAvoidingView
       style={styles.keyboardAvoid}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView
         ref={scrollViewRef}
         style={styles.container}
-        contentContainerStyle={{ padding: 20, paddingBottom: 120 }}
+        contentContainerStyle={{
+          padding: 20,
+          paddingBottom: Platform.OS !== 'ios' && keyboardHeight > 0 ? Math.max(120, keyboardHeight + 24) : 120,
+        }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
+        onScroll={(e) => {
+          scrollYRef.current = e?.nativeEvent?.contentOffset?.y || 0;
+        }}
+        scrollEventThrottle={16}
       >
         {/* ── HEADER ─────────────────────────────────────────────────────── */}
         <View style={styles.header}>
@@ -1202,11 +1258,16 @@ export default function CompleteScreen({ route, navigation }) {
                   {visitedNames.map((name, idx) => (
                     <View key={idx} style={styles.nameRow}>
                       <TextInput
+                        ref={(el) => {
+                          nameInputRefs.current[idx] = el;
+                        }}
                         style={styles.nameInput}
                         placeholder={`Person ${idx + 1} name`}
                         placeholderTextColor="#94A3B8"
                         value={name}
                         onChangeText={(v) => setVisitedName(idx, v)}
+                        onFocus={() => handleInputFocus(nameInputRefs.current[idx], 'name')}
+                        onBlur={() => handleInputBlur(nameInputRefs.current[idx])}
                         autoCorrect={false}
                       />
                       {visitedNames.length > 1 ? (
@@ -1251,6 +1312,7 @@ export default function CompleteScreen({ route, navigation }) {
 
                   <Text style={[styles.subLabel, { marginTop: 14 }]}>Add remarks *</Text>
                   <TextInput
+                    ref={remarksInputRef}
                     style={styles.textArea}
                     placeholder={customerMet ? 'Enter visit remarks...' : 'Enter reason for not visiting...'}
                     placeholderTextColor="#94A3B8"
@@ -1259,6 +1321,34 @@ export default function CompleteScreen({ route, navigation }) {
                     maxLength={MAX_VISIT_REMARKS_LENGTH}
                     value={visitRemarks}
                     onChangeText={handleRemarksChange}
+                    onFocus={() => handleInputFocus(remarksInputRef, 'remarks')}
+                    onBlur={() => handleInputBlur(remarksInputRef)}
+                    onLayout={(e) => {
+                      const h = e?.nativeEvent?.layout?.height || 0;
+                      const grew = h > remarksBoxHeightRef.current && remarksBoxHeightRef.current > 0;
+                      remarksBoxHeightRef.current = h;
+                      if (grew && keyboardHeight > 0 && focusedFieldRef.current === 'remarks') {
+                        scrollFocusedIntoView(keyboardHeight, remarksInputRef, 'remarks');
+                      }
+                    }}
+                    onContentSizeChange={() => {
+                      if (keyboardHeight > 0 && focusedFieldRef.current === 'remarks') {
+                        scrollFocusedIntoView(keyboardHeight, remarksInputRef, 'remarks');
+                      }
+                    }}
+                    onSelectionChange={(e) => {
+                      const end = e?.nativeEvent?.selection?.end;
+                      const prevEnd = remarksSelectionEndRef.current;
+                      remarksSelectionEndRef.current = typeof end === 'number' ? end : null;
+                      if (
+                        keyboardHeight > 0 &&
+                        focusedFieldRef.current === 'remarks' &&
+                        typeof end === 'number' &&
+                        (prevEnd == null || end !== prevEnd)
+                      ) {
+                        scrollFocusedIntoView(keyboardHeight, remarksInputRef, 'remarks');
+                      }
+                    }}
                     textAlignVertical="top"
                   />
                   <Text style={styles.charCounter}>{visitRemarks.length} / {MAX_VISIT_REMARKS_LENGTH} characters</Text>

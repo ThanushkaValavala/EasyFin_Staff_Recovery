@@ -13,6 +13,7 @@ import { BADGE_COLORS } from '../utils/nlpSummarizer';
 import { cacheHistory, getCachedHistory, getPendingSessions, syncPendingSessions, getCachedAudio } from '../utils/offlineStore';
 import { VOICE_NOTES_ENABLED } from '../config/features';
 import { buildUpcomingVisitReminder, formatRs, formatShortDate } from '../utils/recoveryForm';
+import { useKeyboardInset, scrollInputIntoView } from '../utils/keyboardInset';
 
 let activeProfileVoiceCard = null; // { sessionId, stop() }
 
@@ -1043,6 +1044,40 @@ export default function ProfileScreen({ navigation }) {
   const [selectedResult, setSelectedResult] = useState('All');
   const [expandedDays, setExpandedDays] = useState({});
   const [reminderExpanded, setReminderExpanded] = useState(false);
+  const keyboardHeight = useKeyboardInset();
+  const scrollViewRef = useRef(null);
+  const scrollYRef = useRef(0);
+  const focusedFilterInputRef = useRef(null);
+  const fromInputRef = useRef(null);
+  const toInputRef = useRef(null);
+
+  const scrollFilterInputIntoView = (kbHeight, inputRef) => {
+    if (!inputRef || kbHeight <= 0) return;
+    requestAnimationFrame(() => {
+      scrollInputIntoView(scrollViewRef, inputRef, kbHeight, 24, {
+        scrollY: scrollYRef.current,
+      });
+    });
+  };
+
+  useEffect(() => {
+    if (keyboardHeight > 0 && focusedFilterInputRef.current) {
+      scrollFilterInputIntoView(keyboardHeight, focusedFilterInputRef.current);
+    }
+  }, [keyboardHeight]);
+
+  const handleFilterInputFocus = (inputRef) => {
+    focusedFilterInputRef.current = inputRef;
+    if (keyboardHeight > 0) {
+      scrollFilterInputIntoView(keyboardHeight, inputRef);
+    }
+  };
+
+  const handleFilterInputBlur = (inputRef) => {
+    if (focusedFilterInputRef.current === inputRef) {
+      focusedFilterInputRef.current = null;
+    }
+  };
 
   const upcomingReminder = useMemo(
     () => buildUpcomingVisitReminder(allSessions),
@@ -1202,8 +1237,17 @@ export default function ProfileScreen({ navigation }) {
 
   return (
     <ScrollView
+      ref={scrollViewRef}
       style={styles.container}
-      contentContainerStyle={{ padding: 20, paddingBottom: 60 }}
+      contentContainerStyle={{
+        padding: 20,
+        paddingBottom: keyboardHeight > 0 ? Math.max(60, keyboardHeight + 24) : 60,
+      }}
+      keyboardShouldPersistTaps="handled"
+      onScroll={(e) => {
+        scrollYRef.current = e?.nativeEvent?.contentOffset?.y || 0;
+      }}
+      scrollEventThrottle={16}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -1427,9 +1471,12 @@ export default function ProfileScreen({ navigation }) {
                 <View style={styles.inputGroup}>
                   <Text style={styles.inputLabel}>From</Text>
                   <TextInput
+                    ref={fromInputRef}
                     style={styles.textInput}
                     value={fromText}
                     onChangeText={handleFromChange}
+                    onFocus={() => handleFilterInputFocus(fromInputRef)}
+                    onBlur={() => handleFilterInputBlur(fromInputRef)}
                     placeholder="DD-MM-YYYY"
                     keyboardType="numeric"
                     maxLength={10}
@@ -1440,9 +1487,12 @@ export default function ProfileScreen({ navigation }) {
                 <View style={styles.inputGroup}>
                   <Text style={styles.inputLabel}>To</Text>
                   <TextInput
+                    ref={toInputRef}
                     style={styles.textInput}
                     value={toText}
                     onChangeText={handleToChange}
+                    onFocus={() => handleFilterInputFocus(toInputRef)}
+                    onBlur={() => handleFilterInputBlur(toInputRef)}
                     placeholder="DD-MM-YYYY"
                     keyboardType="numeric"
                     maxLength={10}
