@@ -10,6 +10,7 @@ const evidenceController = require('./evidenceController');
 
 const PHOTO_BUCKET = process.env.SUPABASE_PHOTO_BUCKET || 'photos';
 const VOICE_BUCKET = process.env.SUPABASE_VOICE_BUCKET || 'voices';
+const MAX_VISIT_REMARKS_LENGTH = 1000;
 
 // Monkey-patch evidenceController.uploadEvidence to handle ROUTE evidence photos with Supabase storage
 const originalUploadEvidence = evidenceController.uploadEvidence;
@@ -88,7 +89,7 @@ const parseCustomerMetBlock = (body, hasVoice = false) => {
 
   // notMetReason: trimmed, max 300 chars
   let notMetReason = String(body.notMetReason || '').trim().slice(0, 300);
-  const visitRemarks = String(body.visitRemarks || '').trim().slice(0, 300);
+  const visitRemarks = String(body.visitRemarks || '').trim().slice(0, MAX_VISIT_REMARKS_LENGTH);
   if (!notMetReason && visitRemarks) {
     notMetReason = visitRemarks;
   }
@@ -637,7 +638,7 @@ exports.finishSession = async (req, res) => {
     const endTime = new Date();
     session.endTime = endTime;
     session.status = 'COMPLETED';
-    session.visitRemarks = String(req.body.visitRemarks || '').trim().slice(0, 300);
+    session.visitRemarks = String(req.body.visitRemarks || '').trim().slice(0, MAX_VISIT_REMARKS_LENGTH);
 
     if (cmBlock.ok === true) {
       session.customerMet = cmBlock.customerMet;
@@ -789,7 +790,7 @@ exports.finishSessionWalk = async (req, res) => {
     const endTime = new Date();
     session.endTime = endTime;
     session.status = 'COMPLETED';
-    session.visitRemarks = String(req.body.visitRemarks || '').trim().slice(0, 300);
+    session.visitRemarks = String(req.body.visitRemarks || '').trim().slice(0, MAX_VISIT_REMARKS_LENGTH);
 
     if (cmBlock.ok === true) {
       session.customerMet = cmBlock.customerMet;
@@ -1033,7 +1034,7 @@ exports.syncOfflineSession = async (req, res) => {
 
       existing.endTime = body.endTime ? new Date(body.endTime) : new Date();
       existing.status = 'COMPLETED';
-      existing.visitRemarks = String(body.visitRemarks || existing.visitRemarks || '').trim().slice(0, 300);
+      existing.visitRemarks = String(body.visitRemarks || existing.visitRemarks || '').trim().slice(0, MAX_VISIT_REMARKS_LENGTH);
 
       if (cmBlock1.ok === true) {
         existing.customerMet = cmBlock1.customerMet;
@@ -1210,7 +1211,7 @@ exports.syncOfflineSession = async (req, res) => {
       }
     }
 
-    const visitRemarks = String(body.visitRemarks || '').trim().slice(0, 300);
+    const visitRemarks = String(body.visitRemarks || '').trim().slice(0, MAX_VISIT_REMARKS_LENGTH);
     let createPayload;
     if (cmBlock2.ok === true) {
       createPayload = {

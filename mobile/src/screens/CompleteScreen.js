@@ -14,7 +14,8 @@ import { formatDistance, formatDuration } from '../utils/geo';
 import { savePendingSession, copyRecordingToCache } from '../utils/offlineStore';
 import { persistPhoto, fileExists, removePhoto } from '../utils/photoFiles';
 import { checkHasNumbers } from '../utils/speedometerCheck';
-import { VOICE_NOTES_ENABLED, ROUTE_SNAPSHOT_ENABLED } from '../config/features';
+import { VOICE_NOTES_ENABLED, ROUTE_SNAPSHOT_ENABLED, SPEECH_TO_TEXT_ENABLED } from '../config/features';
+import SpeechToEnglish, { appendRemarksText } from '../components/SpeechToEnglish';
 import RecoveryFormModal from '../components/RecoveryFormModal';
 import {
   INITIAL_RECOVERY_FORM_DRAFT,
@@ -127,6 +128,7 @@ function fmtRecordTime(secs) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+const MAX_VISIT_REMARKS_LENGTH = 1000;
 const MAX_RECORD_SECONDS = 180; // 3 minutes
 
 const VOICE_RECORDING_OPTIONS = {
@@ -529,7 +531,27 @@ export default function CompleteScreen({ route, navigation }) {
   const [showTypedReason, setShowTypedReason] = useState(false);
   const [notMetReason, setNotMetReason] = useState('');
   const [visitRemarks, setVisitRemarks] = useState('');
+  const [remarksOverflowNote, setRemarksOverflowNote] = useState('');
+  const visitRemarksRef = useRef('');
+  visitRemarksRef.current = visitRemarks;
   const [metAt, setMetAt] = useState('');
+
+  const handleRemarksChange = (val) => {
+    visitRemarksRef.current = val;
+    if (remarksOverflowNote) setRemarksOverflowNote('');
+    setVisitRemarks(val);
+  };
+
+  const handleSpeechText = (incomingText) => {
+    const res = appendRemarksText(visitRemarksRef.current, incomingText, MAX_VISIT_REMARKS_LENGTH);
+    visitRemarksRef.current = res.nextText;
+    setVisitRemarks(res.nextText);
+    setRemarksOverflowNote(
+      res.truncated
+        ? `Remarks reached the ${MAX_VISIT_REMARKS_LENGTH}-character limit and extra text was trimmed.`
+        : ''
+    );
+  };
 
   // ── Recovery form popup state ─────────────────────────────────────────────
   const [formModalVisible, setFormModalVisible] = useState(false);
@@ -807,7 +829,7 @@ export default function CompleteScreen({ route, navigation }) {
     };
 
     const customerNames = customerMet ? visitedNames.filter((n) => n.trim()).map((n) => n.trim()) : [];
-    const finalRemarks = visitRemarks.trim().slice(0, 300);
+    const finalRemarks = visitRemarks.trim().slice(0, MAX_VISIT_REMARKS_LENGTH);
     const finalNotMetReason = customerMet === false ? finalRemarks : null;
 
     // Build base remarks string for NLP (keep legacy field for backend compat)
@@ -1171,64 +1193,39 @@ export default function CompleteScreen({ route, navigation }) {
             </TouchableOpacity>
           </View>
 
-          {/* ── VISITED: Names + voice ──────────────────────────────────────── */}
-          {customerMet === true ? (
+          {/* ── VISITED / NOT VISITED SUB-FORM ────────────────────────────── */}
+          {customerMet !== null ? (
             <View style={styles.outcomeSub}>
-              <Text style={styles.subLabel}>Names of persons visited *</Text>
-              {visitedNames.map((name, idx) => (
-                <View key={idx} style={styles.nameRow}>
-                  <TextInput
-                    style={styles.nameInput}
-                    placeholder={`Person ${idx + 1} name`}
-                    placeholderTextColor="#94A3B8"
-                    value={name}
-                    onChangeText={(v) => setVisitedName(idx, v)}
-                    autoCorrect={false}
-                  />
-                  {visitedNames.length > 1 ? (
-                    <TouchableOpacity onPress={() => removeVisitedName(idx)} style={styles.removeNameBtn}>
-                      <Ionicons name="close-circle" size={20} color="#94A3B8" />
+              {customerMet === true ? (
+                <>
+                  <Text style={styles.subLabel}>Names of persons visited *</Text>
+                  {visitedNames.map((name, idx) => (
+                    <View key={idx} style={styles.nameRow}>
+                      <TextInput
+                        style={styles.nameInput}
+                        placeholder={`Person ${idx + 1} name`}
+                        placeholderTextColor="#94A3B8"
+                        value={name}
+                        onChangeText={(v) => setVisitedName(idx, v)}
+                        autoCorrect={false}
+                      />
+                      {visitedNames.length > 1 ? (
+                        <TouchableOpacity onPress={() => removeVisitedName(idx)} style={styles.removeNameBtn}>
+                          <Ionicons name="close-circle" size={20} color="#94A3B8" />
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                  ))}
+                  {visitedNames.length < 5 ? (
+                    <TouchableOpacity style={styles.addNameBtn} onPress={addAnotherName} activeOpacity={0.7}>
+                      <Ionicons name="add-circle-outline" size={16} color="#2563EB" style={{ marginRight: 6 }} />
+                      <Text style={styles.addNameBtnText}>+ Add another name</Text>
                     </TouchableOpacity>
                   ) : null}
-                </View>
-              ))}
-              {visitedNames.length < 5 ? (
-                <TouchableOpacity style={styles.addNameBtn} onPress={addAnotherName} activeOpacity={0.7}>
-                  <Ionicons name="add-circle-outline" size={16} color="#2563EB" style={{ marginRight: 6 }} />
-                  <Text style={styles.addNameBtnText}>+ Add another name</Text>
-                </TouchableOpacity>
-              ) : null}
-
-              <Text style={[styles.subLabel, { marginTop: 14 }]}>Add remarks *</Text>
-              <TextInput
-                style={styles.textArea}
-                placeholder="Enter visit remarks..."
-                placeholderTextColor="#94A3B8"
-                multiline
-                numberOfLines={4}
-                maxLength={300}
-                value={visitRemarks}
-                onChangeText={setVisitRemarks}
-                textAlignVertical="top"
-              />
-              <Text style={styles.charCounter}>{visitRemarks.length} / 300 characters</Text>
-
-              {VOICE_NOTES_ENABLED ? (
-                <>
-                  <Text style={[styles.subLabel, { marginTop: 14 }]}>Voice note (optional)</Text>
-                  <VoiceRecorder
-                    onRecorded={(uri, dur) => { setVoiceUri(uri); setVoiceDuration(dur); }}
-                    onCleared={() => { setVoiceUri(null); setVoiceDuration(0); }}
-                  />
                 </>
               ) : null}
-            </View>
-          ) : null}
 
-          {/* ── NOT VISITED: Remarks box (or voice toggle if enabled) ──────── */}
-          {customerMet === false ? (
-            <View style={styles.outcomeSub}>
-              {VOICE_NOTES_ENABLED && !showTypedReason ? (
+              {customerMet === false && VOICE_NOTES_ENABLED && !showTypedReason ? (
                 <>
                   <Text style={styles.subLabel}>Reason for not visiting *</Text>
                   <VoiceRecorder
@@ -1245,20 +1242,44 @@ export default function CompleteScreen({ route, navigation }) {
                 </>
               ) : (
                 <>
-                  <Text style={styles.subLabel}>Add remarks *</Text>
+                  {SPEECH_TO_TEXT_ENABLED ? (
+                    <SpeechToEnglish
+                      onText={handleSpeechText}
+                      disabled={submitting}
+                    />
+                  ) : null}
+
+                  <Text style={[styles.subLabel, { marginTop: 14 }]}>Add remarks *</Text>
                   <TextInput
                     style={styles.textArea}
-                    placeholder="Enter reason for not visiting..."
+                    placeholder={customerMet ? 'Enter visit remarks...' : 'Enter reason for not visiting...'}
                     placeholderTextColor="#94A3B8"
                     multiline
                     numberOfLines={4}
-                    maxLength={300}
+                    maxLength={MAX_VISIT_REMARKS_LENGTH}
                     value={visitRemarks}
-                    onChangeText={setVisitRemarks}
+                    onChangeText={handleRemarksChange}
                     textAlignVertical="top"
                   />
-                  <Text style={styles.charCounter}>{visitRemarks.length} / 300 characters</Text>
-                  {VOICE_NOTES_ENABLED ? (
+                  <Text style={styles.charCounter}>{visitRemarks.length} / {MAX_VISIT_REMARKS_LENGTH} characters</Text>
+                  <Text style={styles.remarksHint}>
+                    Spoken text is translated to English. Please check it before continuing.
+                  </Text>
+                  {remarksOverflowNote ? (
+                    <Text style={styles.remarksOverflowNote}>{remarksOverflowNote}</Text>
+                  ) : null}
+
+                  {customerMet === true && VOICE_NOTES_ENABLED ? (
+                    <>
+                      <Text style={[styles.subLabel, { marginTop: 14 }]}>Voice note (optional)</Text>
+                      <VoiceRecorder
+                        onRecorded={(uri, dur) => { setVoiceUri(uri); setVoiceDuration(dur); }}
+                        onCleared={() => { setVoiceUri(null); setVoiceDuration(0); }}
+                      />
+                    </>
+                  ) : null}
+
+                  {customerMet === false && VOICE_NOTES_ENABLED ? (
                     <TouchableOpacity
                       style={styles.typeInsteadLink}
                       onPress={() => setShowTypedReason(false)}
@@ -1548,6 +1569,18 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-end',
     marginTop: 4,
     marginBottom: 4,
+  },
+  remarksHint: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 2,
+    lineHeight: 17,
+  },
+  remarksOverflowNote: {
+    fontSize: 12,
+    color: '#B45309',
+    fontWeight: '600',
+    marginTop: 4,
   },
 
   actionSection: { marginTop: 6, marginBottom: 20 },
