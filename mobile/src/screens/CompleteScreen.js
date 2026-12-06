@@ -12,6 +12,7 @@ import { File, Paths } from 'expo-file-system';
 import { apiUploadFile, apiPost, apiUploadFiles, apiGet, toFileUri } from '../api';
 import { formatDistance, formatDuration } from '../utils/geo';
 import { savePendingSession, copyRecordingToCache } from '../utils/offlineStore';
+import { persistPhoto, fileExists, removePhoto } from '../utils/photoFiles';
 import { checkHasNumbers } from '../utils/speedometerCheck';
 import { VOICE_NOTES_ENABLED, ROUTE_SNAPSHOT_ENABLED } from '../config/features';
 import RecoveryFormModal from '../components/RecoveryFormModal';
@@ -58,6 +59,11 @@ function isNetworkError(e) {
     e.status === 502 ||
     e.name === 'AbortError'
   );
+}
+
+function isFileSystemError(e) {
+  const msg = String(e?.message || e || '');
+  return /FileSystem|FileNotFoundException|ENOENT|EACCES|EPERM|open failed|no such file|java\.io\./i.test(msg);
 }
 
 function formatGeocodedAddress(a) {
@@ -454,9 +460,15 @@ export default function CompleteScreen({ route, navigation }) {
   })();
 
   const [photo, setPhoto] = useState(null);
+  const photoRef = useRef(null);
+  const updatePhoto = (nextUri) => {
+    photoRef.current = nextUri;
+    setPhoto(nextUri);
+  };
   const [checkingPhoto, setCheckingPhoto] = useState(false);
   const [speedometerFailedTries, setSpeedometerFailedTries] = useState(0);
   const [speedometerCheckError, setSpeedometerCheckError] = useState('');
+  const [photoMissingError, setPhotoMissingError] = useState('');
   const [speedometerSkippedReason, setSpeedometerSkippedReason] = useState(null);
   const [lastSpeedometerPhoto, setLastSpeedometerPhoto] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -568,13 +580,20 @@ export default function CompleteScreen({ route, navigation }) {
       try {
         const checkRes = await checkHasNumbers(capturedUri);
         if (checkRes.ok) {
-          setPhoto(capturedUri);
+          const persistedUri = await persistPhoto(capturedUri);
+          const prevPhoto = photoRef.current;
+          updatePhoto(persistedUri);
+          if (prevPhoto && prevPhoto !== persistedUri) removePhoto(prevPhoto);
+          setPhotoMissingError('');
           setSpeedometerCheckError('');
           setSpeedometerFailedTries(0);
           setLastSpeedometerPhoto(null);
           setSpeedometerSkippedReason(checkRes.skipped ? (checkRes.reason || 'error') : null);
         } else {
-          setPhoto(null);
+          const prevPhoto = photoRef.current;
+          updatePhoto(null);
+          if (prevPhoto) removePhoto(prevPhoto);
+          setPhotoMissingError('');
           setSpeedometerSkippedReason(null);
           const nextTries = speedometerFailedTries + 1;
           setSpeedometerFailedTries(nextTries);
@@ -583,7 +602,11 @@ export default function CompleteScreen({ route, navigation }) {
         }
       } catch (err) {
         // Technical failure must never block
-        setPhoto(capturedUri);
+        const persistedUri = await persistPhoto(capturedUri);
+        const prevPhoto = photoRef.current;
+        updatePhoto(persistedUri);
+        if (prevPhoto && prevPhoto !== persistedUri) removePhoto(prevPhoto);
+        setPhotoMissingError('');
         setSpeedometerCheckError('');
         setSpeedometerFailedTries(0);
         setLastSpeedometerPhoto(null);
@@ -598,13 +621,17 @@ export default function CompleteScreen({ route, navigation }) {
     }
   };
 
-  const useAnyway = () => {
+  const useAnyway = async () => {
     if (lastSpeedometerPhoto) {
       const resolved = toFileUri(lastSpeedometerPhoto);
-      setPhoto(resolved);
+      setLastSpeedometerPhoto(null);
+      const persistedUri = await persistPhoto(resolved);
+      const prevPhoto = photoRef.current;
+      updatePhoto(persistedUri);
+      if (prevPhoto && prevPhoto !== persistedUri) removePhoto(prevPhoto);
+      setPhotoMissingError('');
       setSpeedometerCheckError('');
       setSpeedometerFailedTries(0);
-      setLastSpeedometerPhoto(null);
       setSpeedometerSkippedReason(null);
     }
   };
@@ -701,6 +728,14 @@ export default function CompleteScreen({ route, navigation }) {
         return;
       }
     }
+
+    if (needsEndPhoto && !fileExists(finalPhoto)) {
+      updatePhoto(null);
+      setSpeedometerSkippedReason(null);
+      setPhotoMissingError('The speedometer photo is no longer on this phone. Please retake it.');
+      return;
+    }
+    setPhotoMissingError('');
 
     setSubmitting(true);
     const end = endLocation || {};
@@ -862,15 +897,27 @@ export default function CompleteScreen({ route, navigation }) {
         } catch (_) {}
       }
 
+      if (photoRef.current) {
+        removePhoto(photoRef.current);
+      }
       handleFinishSuccess();
     } catch (e) {
       if (e.status === 409) {
         // Already finished — treat as success (idempotent)
+        if (photoRef.current) {
+          removePhoto(photoRef.current);
+        }
         handleFinishSuccess();
         return;
       }
 
       if (isNetworkError(e)) {
+        if (needsEndPhoto && !fileExists(finalPhoto)) {
+          updatePhoto(null);
+          setSpeedometerSkippedReason(null);
+          setPhotoMissingError('The speedometer photo is no longer on this phone. Please retake it.');
+          return;
+        }
         // Save offline, sync later
         try {
           const finalStartPhoto = toFileUri(startPhotoUri || session?.startPhotoUri);
@@ -930,7 +977,18 @@ export default function CompleteScreen({ route, navigation }) {
             [{ text: 'OK', onPress: () => navigation.reset({ index: 1, routes: [{ name: 'MainTabs' }, { name: 'Tasks' }] }) }]
           );
         } catch (saveErr) {
-          Alert.alert('Error', 'Could not save recovery locally: ' + (saveErr.message || 'Storage error'));
+          const msg = isFileSystemError(saveErr)
+            ? 'Could not save recovery locally because a file could not be read.'
+            : 'Could not save recovery locally: ' + (saveErr.message || 'Storage error');
+          Alert.alert('Error', msg);
+        }
+      } else if (!e?.status && isFileSystemError(e)) {
+        if (needsEndPhoto && !fileExists(finalPhoto)) {
+          updatePhoto(null);
+          setSpeedometerSkippedReason(null);
+          setPhotoMissingError('The speedometer photo is no longer on this phone. Please retake it.');
+        } else {
+          Alert.alert('Submission Error', 'Could not read the photo or recording file on this phone. Please retake and try again.');
         }
       } else {
         Alert.alert('Submission Error', e.message || 'Could not complete the recovery. Please try again.');
@@ -1050,6 +1108,13 @@ export default function CompleteScreen({ route, navigation }) {
             </View>
           ) : (
             <View>
+              {photoMissingError ? (
+                <View style={styles.speedometerErrorBox}>
+                  <Ionicons name="alert-circle-outline" size={18} color="#DC2626" style={{ marginRight: 8, marginTop: 1 }} />
+                  <Text style={styles.speedometerErrorText}>{photoMissingError}</Text>
+                </View>
+              ) : null}
+
               {speedometerCheckError ? (
                 <View style={styles.speedometerErrorBox}>
                   <Ionicons name="alert-circle-outline" size={18} color="#DC2626" style={{ marginRight: 8, marginTop: 1 }} />
@@ -1259,6 +1324,13 @@ export default function CompleteScreen({ route, navigation }) {
               </View>
             )}
           </TouchableOpacity>
+
+          {photoMissingError ? (
+            <View style={[styles.speedometerErrorBox, { marginTop: 10, marginBottom: 0 }]}>
+              <Ionicons name="alert-circle-outline" size={18} color="#DC2626" style={{ marginRight: 8, marginTop: 1 }} />
+              <Text style={styles.speedometerErrorText}>{photoMissingError}</Text>
+            </View>
+          ) : null}
 
           {!canEndRecovery ? (
             <Text style={styles.validationNote}>

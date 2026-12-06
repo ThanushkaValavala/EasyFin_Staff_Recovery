@@ -11,6 +11,7 @@ import * as Location from 'expo-location';
 import { File, Directory, Paths } from 'expo-file-system';
 import { downloadAsync } from 'expo-file-system/legacy';
 import { apiGet, apiPost, apiUploadFile, apiUploadFiles, toFileUri } from '../api';
+import { persistPhoto, removePhoto, isInSpeedometerDir } from './photoFiles';
 
 const MAX_AUDIO_CACHE_BYTES = 50 * 1024 * 1024; // 50 MB
 
@@ -211,18 +212,25 @@ export async function savePendingSession(session) {
   const list = await readPending();
   const exists = list.some((s) => s.deviceSessionId === session.deviceSessionId);
   if (!exists) {
-    list.push({ ...session, _syncStatus: 'PENDING' });
+    const nextSession = { ...session, _syncStatus: 'PENDING' };
+    if (nextSession.startPhotoUri && !isInSpeedometerDir(nextSession.startPhotoUri)) {
+      nextSession.startPhotoUri = await persistPhoto(nextSession.startPhotoUri);
+    }
+    if (nextSession.endPhotoUri && !isInSpeedometerDir(nextSession.endPhotoUri)) {
+      nextSession.endPhotoUri = await persistPhoto(nextSession.endPhotoUri);
+    }
+    list.push(nextSession);
     await writePending(list);
     console.log(
       '[offlineStore] Saved pending session:',
-      session.deviceSessionId,
-      'mode:', session.transportMode || session.vehicleType,
-      'startPhoto:', session.startPhotoUri ? 'present' : 'none',
-      'endPhoto:', session.endPhotoUri ? 'present' : 'none',
-      'routePhoto:', session.routePhotoUri ? 'present' : 'none',
-      'voice:', session.voiceUri ? 'present' : 'none',
-      'customerMet:', session.customerMet,
-      'points:', (session.points || []).length
+      nextSession.deviceSessionId,
+      'mode:', nextSession.transportMode || nextSession.vehicleType,
+      'startPhoto:', nextSession.startPhotoUri ? 'present' : 'none',
+      'endPhoto:', nextSession.endPhotoUri ? 'present' : 'none',
+      'routePhoto:', nextSession.routePhotoUri ? 'present' : 'none',
+      'voice:', nextSession.voiceUri ? 'present' : 'none',
+      'customerMet:', nextSession.customerMet,
+      'points:', (nextSession.points || []).length
     );
   }
 }
@@ -379,6 +387,8 @@ export async function syncPendingSessions() {
             }
 
             console.log('[offlineStore] Confirmed sync for online session:', session.sessionId);
+            removePhoto(session.startPhotoUri);
+            removePhoto(session.endPhotoUri);
             synced++;
             continue;
           }
@@ -458,6 +468,8 @@ export async function syncPendingSessions() {
               session.routePhotoUri
             ).catch(() => {});
           }
+          removePhoto(session.startPhotoUri);
+          removePhoto(session.endPhotoUri);
           synced++;
         } else {
           // WALK or OTHER: sync — with voice if present, otherwise plain JSON
@@ -526,6 +538,8 @@ export async function syncPendingSessions() {
               session.routePhotoUri
             ).catch(() => {});
           }
+          removePhoto(session.startPhotoUri);
+          removePhoto(session.endPhotoUri);
           synced++;
         }
       } catch (err) {
