@@ -45,6 +45,8 @@ const recoverySessionSchema = new mongoose.Schema(
     }],
     startSpeedometerEvidenceId: { type: String, default: '' },
     endSpeedometerEvidenceId: { type: String, default: '' },
+    proofPhotoEvidenceId: { type: String, default: '' },
+    nextFollowUpDate: { type: String, default: '' },
     remarks: { type: String, default: '' },
     rawRemarks: { type: String, default: '' },
     nlpSummary: { type: String, default: '' },

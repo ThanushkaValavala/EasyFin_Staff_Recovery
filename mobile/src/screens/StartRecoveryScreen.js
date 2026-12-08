@@ -10,6 +10,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { apiUploadFile, apiPost, apiGet } from '../api';
 import { getAccurateLocation } from '../utils/geo';
 import { checkHasNumbers } from '../utils/speedometerCheck';
+import { SPEEDOMETER_ENABLED } from '../config/features';
 
 function generateDeviceSessionId() {
   const ts = Date.now().toString(36);
@@ -34,23 +35,27 @@ const TRANSPORT_MODES = [
     key: 'BIKE',
     label: 'Bike',
     icon: 'bicycle-outline',
-    sub: 'Registration number + starting speedometer photo',
+    sub: SPEEDOMETER_ENABLED
+      ? 'Registration number + starting speedometer photo'
+      : 'Vehicle registration number required',
     color: '#D97706',
     bgColor: '#FFFBEB',
     borderColor: '#FCD34D',
     requiresVehicle: true,
-    requiresPhoto: true,
+    requiresPhoto: SPEEDOMETER_ENABLED,
   },
   {
     key: 'CAR',
     label: 'Car',
     icon: 'car-outline',
-    sub: 'Registration number + starting speedometer photo',
+    sub: SPEEDOMETER_ENABLED
+      ? 'Registration number + starting speedometer photo'
+      : 'Vehicle registration number required',
     color: '#7C3AED',
     bgColor: '#F5F3FF',
     borderColor: '#C4B5FD',
     requiresVehicle: true,
-    requiresPhoto: true,
+    requiresPhoto: SPEEDOMETER_ENABLED,
   },
   {
     key: 'OTHER',
@@ -83,8 +88,11 @@ export default function StartRecoveryScreen({ route, navigation }) {
     latitude: route.params.customer.latitude || 0,
     longitude: route.params.customer.longitude || 0
   } : null);
-  const initialPersonCount = route?.params?.plannedPersonCount ? String(route.params.plannedPersonCount) : (route?.params?.customer ? '1' : '');
-  const initialNames = route?.params?.plannedNames || (route?.params?.customer?.customerName ? [route.params.customer.customerName] : (route?.params?.customer?.name ? [route.params.customer.name] : []));
+  const initialPersonToMeet =
+    (Array.isArray(route?.params?.plannedNames) && route.params.plannedNames[0]) ||
+    route?.params?.customer?.customerName ||
+    route?.params?.customer?.name ||
+    '';
 
   const [locationQuery, setLocationQuery] = useState(initialPlannedLoc?.name || '');
   const [locationSuggestions, setLocationSuggestions] = useState([]);
@@ -93,33 +101,29 @@ export default function StartRecoveryScreen({ route, navigation }) {
   const [locationError, setLocationError] = useState('');
   const debounceRef = useRef(null);
 
-  // ── Person count & names ──────────────────────────────────────────────────
-  const [plannedPersonCount, setPlannedPersonCount] = useState(initialPersonCount);
-  const [plannedNames, setPlannedNames] = useState(initialNames);
+  // ── Person to meet (single manual name) ───────────────────────────────────
+  const [personToMeet, setPersonToMeet] = useState(initialPersonToMeet);
 
   // Device-side session ID for idempotency & offline safety
   const deviceSessionId = useRef(generateDeviceSessionId()).current;
 
   const selectedMode = TRANSPORT_MODES.find((m) => m.key === transportMode);
   const needsVehicle = selectedMode?.requiresVehicle || false;
-  const needsPhoto = selectedMode?.requiresPhoto || false;
+  const needsPhoto = SPEEDOMETER_ENABLED && (selectedMode?.requiresPhoto || false);
 
-  const personCount = parseInt(plannedPersonCount, 10);
-  const validPersonCount = !isNaN(personCount) && personCount >= 1 && personCount <= 10;
+  const trimmedPersonName = personToMeet.trim();
+  const hasPersonToMeet = trimmedPersonName.length > 0;
+  const personCount = 1;
 
   // ── Validation ────────────────────────────────────────────────────────────
   const canStart = (() => {
     if (!transportMode) return false;
     if (!plannedLocation) return false;
-    if (!validPersonCount) return false;
-    // All name boxes must be filled (trimmed non-empty)
-    if (plannedNames.length !== personCount) return false;
-    for (let i = 0; i < personCount; i++) {
-      if (!(plannedNames[i] || '').trim()) return false;
-    }
+    if (!hasPersonToMeet) return false;
     if (!needsVehicle) return true;
     const vnClean = vehicleNumber.replace(/[\s-]/g, '').toUpperCase();
-    return vnClean.length >= 4 && !!photo;
+    if (vnClean.length < 4) return false;
+    return !needsPhoto || !!photo;
   })();
 
   // ── Place search (debounced, 500 ms, min 3 chars) ─────────────────────────
@@ -178,31 +182,6 @@ export default function StartRecoveryScreen({ route, navigation }) {
     setLocationQuery(loc.name);
     setLocationSuggestions([]);
     setLocationError('');
-  };
-
-  // ── Person count change — resize the names array ──────────────────────────
-  const handlePersonCountChange = (val) => {
-    // Allow only digits 1-10
-    const cleaned = val.replace(/[^0-9]/g, '');
-    setPlannedPersonCount(cleaned);
-    const n = parseInt(cleaned, 10);
-    if (!isNaN(n) && n >= 1 && n <= 10) {
-      setPlannedNames((prev) => {
-        const next = [...prev];
-        while (next.length < n) next.push('');
-        return next.slice(0, n);
-      });
-    } else {
-      setPlannedNames([]);
-    }
-  };
-
-  const setName = (idx, val) => {
-    setPlannedNames((prev) => {
-      const next = [...prev];
-      next[idx] = val;
-      return next;
-    });
   };
 
   const takeSpeedometer = async () => {
@@ -268,26 +247,12 @@ export default function StartRecoveryScreen({ route, navigation }) {
   };
 
   const start = async () => {
-    console.log('[StartRecovery] START_BUTTON_PRESSED', { transportMode, needsVehicle, hasPhoto: !!photo });
+    console.log('[StartRecovery] START_BUTTON_PRESSED', { transportMode, needsVehicle, needsPhoto, hasPhoto: !!photo });
 
     setError('');
     if (!transportMode) {
       setError('Please select a transport mode.');
       return;
-    }
-    if (!plannedLocation) {
-      setError('Please select a location to visit from the suggestions.');
-      return;
-    }
-    if (!validPersonCount) {
-      setError('Please enter the number of persons to visit (1–10).');
-      return;
-    }
-    for (let i = 0; i < personCount; i++) {
-      if (!(plannedNames[i] || '').trim()) {
-        setError(`Please enter the name for Person ${i + 1}.`);
-        return;
-      }
     }
     if (needsVehicle) {
       if (!vehicleNumber.trim()) {
@@ -299,10 +264,18 @@ export default function StartRecoveryScreen({ route, navigation }) {
         setError('Enter a valid vehicle registration number (min. 4 characters).');
         return;
       }
-      if (!photo) {
+      if (needsPhoto && !photo) {
         setError('Starting speedometer photo is mandatory for ' + selectedMode.label + '.');
         return;
       }
+    }
+    if (!hasPersonToMeet) {
+      setError('Please enter the person to meet.');
+      return;
+    }
+    if (!plannedLocation) {
+      setError('Please select a location to visit from the suggestions.');
+      return;
     }
 
     setLoading(true);
@@ -310,7 +283,7 @@ export default function StartRecoveryScreen({ route, navigation }) {
     // ── Declared outside try so catch/offline-fallback can always access it ──
     let initialLocation = null;
 
-    const trimmedNames = plannedNames.slice(0, personCount).map((n) => n.trim());
+    const trimmedNames = [trimmedPersonName];
 
     try {
       // ── Step 1: Location permission ────────────────────────────────────────
@@ -370,10 +343,10 @@ export default function StartRecoveryScreen({ route, navigation }) {
 
       let data;
       if (!needsPhoto) {
-        // WALK / OTHER: plain JSON start
+        // WALK / OTHER (and BIKE/CAR when speedometer is bypassed): plain JSON start
         data = await apiPost('/recovery/start-with-photo', {
           vehicleType: transportMode,
-          vehicleNumber: '',
+          vehicleNumber: needsVehicle ? vehicleNumber.trim().toUpperCase() : '',
           initialLocation,
           deviceSessionId,
           plannedLocation,
@@ -433,6 +406,7 @@ export default function StartRecoveryScreen({ route, navigation }) {
         plannedNames: trimmedNames,
         customer: route?.params?.customer,
         customerId: route?.params?.customerId || route?.params?.customer?.customerId,
+        area: route?.params?.area || '',
       });
 
     } catch (e) {
@@ -457,6 +431,9 @@ export default function StartRecoveryScreen({ route, navigation }) {
                   plannedLocation: e.data.session.plannedLocation || plannedLocation,
                   plannedPersonCount: e.data.session.plannedPersonCount || personCount,
                   plannedNames: e.data.session.plannedNames || trimmedNames,
+                  customer: route?.params?.customer,
+                  customerId: route?.params?.customerId || route?.params?.customer?.customerId,
+                  area: route?.params?.area || e.data.session.area || '',
                 });
               },
             },
@@ -506,6 +483,9 @@ export default function StartRecoveryScreen({ route, navigation }) {
           plannedLocation,
           plannedPersonCount: personCount,
           plannedNames: trimmedNames,
+          customer: route?.params?.customer,
+          customerId: route?.params?.customerId || route?.params?.customer?.customerId,
+          area: route?.params?.area || '',
         });
         return;
       }
@@ -587,8 +567,99 @@ export default function StartRecoveryScreen({ route, navigation }) {
           })}
         </View>
 
-        {/* ── STEP 2: LOCATION TO VISIT ────────────────────────────────── */}
-        <Text style={styles.sectionLabel}>2. Location you want to visit *</Text>
+        {/* ── STEP 2: VEHICLE DETAILS (BIKE/CAR only) ──────────────────── */}
+        {needsVehicle ? (
+          <>
+            <Text style={styles.sectionLabel}>2. Vehicle Registration Number *</Text>
+            <View style={styles.inputWrapper}>
+              <Ionicons name="car-outline" size={20} color="#64748B" style={styles.inputIcon} />
+              <TextInput
+                style={styles.input}
+                placeholder="e.g. KA 01 AB 1234"
+                placeholderTextColor="#94A3B8"
+                autoCapitalize="characters"
+                autoCorrect={false}
+                maxLength={15}
+                value={vehicleNumber}
+                onChangeText={(t) => setVehicleNumber(t.toUpperCase())}
+              />
+            </View>
+
+            {needsPhoto ? (
+              <>
+                <Text style={styles.sectionLabel}>Starting Speedometer Evidence</Text>
+                <Text style={styles.helperText}>
+                  Camera only — capture the speedometer reading before you begin.
+                </Text>
+
+                {checkingPhoto ? (
+                  <View style={styles.checkingBox}>
+                    <ActivityIndicator size="small" color="#2563EB" />
+                    <Text style={styles.checkingText}>Checking photo...</Text>
+                  </View>
+                ) : photo ? (
+                  <View style={styles.previewBox}>
+                    <Image source={{ uri: photo }} style={styles.previewImage} resizeMode="cover" />
+                    {speedometerSkippedReason ? (
+                      <Text style={styles.speedometerSkippedText}>
+                        Number check could not run ({speedometerSkippedReason}). Photo accepted.
+                      </Text>
+                    ) : null}
+                    <TouchableOpacity style={styles.retakeBtn} onPress={takeSpeedometer}>
+                      <Ionicons name="camera-reverse-outline" size={16} color="#2563EB" style={{ marginRight: 6 }} />
+                      <Text style={styles.retakeBtnText}>Retake Photo</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <View>
+                    {speedometerCheckError ? (
+                      <View style={styles.speedometerErrorBox}>
+                        <Ionicons name="alert-circle-outline" size={18} color="#DC2626" style={{ marginRight: 8, marginTop: 1 }} />
+                        <Text style={styles.speedometerErrorText}>{speedometerCheckError}</Text>
+                      </View>
+                    ) : null}
+
+                    {speedometerFailedTries >= 3 && lastSpeedometerPhoto ? (
+                      <TouchableOpacity style={styles.useAnywayBtn} onPress={useAnyway} activeOpacity={0.85}>
+                        <Ionicons name="checkmark-circle-outline" size={18} color="#15803D" style={{ marginRight: 6 }} />
+                        <Text style={styles.useAnywayBtnText}>Use this photo anyway</Text>
+                      </TouchableOpacity>
+                    ) : null}
+
+                    <TouchableOpacity style={styles.cameraBtn} onPress={takeSpeedometer} activeOpacity={0.85}>
+                      <View style={styles.cameraIconBg}>
+                        <Ionicons name="camera" size={32} color="#2563EB" />
+                      </View>
+                      <Text style={styles.cameraBtnTitle}>Capture Speedometer Photo</Text>
+                      <Text style={styles.cameraBtnSub}>Camera only · Gallery upload not allowed</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </>
+            ) : null}
+          </>
+        ) : null}
+
+        {/* ── STEP 3: PERSON TO MEET ────────────────────────────────────── */}
+        <Text style={styles.sectionLabel}>
+          {needsVehicle ? '3. Person to meet *' : '2. Person to meet *'}
+        </Text>
+        <View style={styles.inputWrapper}>
+          <Ionicons name="person-outline" size={20} color="#64748B" style={styles.inputIcon} />
+          <TextInput
+            style={styles.input}
+            placeholder="Enter person's name"
+            placeholderTextColor="#94A3B8"
+            autoCorrect={false}
+            value={personToMeet}
+            onChangeText={setPersonToMeet}
+          />
+        </View>
+
+        {/* ── STEP 4: LOCATION TO VISIT ────────────────────────────────── */}
+        <Text style={styles.sectionLabel}>
+          {needsVehicle ? '4. Location you want to visit *' : '3. Location you want to visit *'}
+        </Text>
         <View style={styles.inputWrapper}>
           <Ionicons name="location-outline" size={20} color="#64748B" style={styles.inputIcon} />
           <TextInput
@@ -630,107 +701,6 @@ export default function StartRecoveryScreen({ route, navigation }) {
           </View>
         ) : null}
 
-        {/* ── STEP 3: NUMBER OF PERSONS ─────────────────────────────────── */}
-        <Text style={styles.sectionLabel}>3. Number of persons you want to visit *</Text>
-        <View style={styles.inputWrapper}>
-          <Ionicons name="people-outline" size={20} color="#64748B" style={styles.inputIcon} />
-          <TextInput
-            style={styles.input}
-            placeholder="Enter a number (1–10)"
-            placeholderTextColor="#94A3B8"
-            keyboardType="numeric"
-            maxLength={2}
-            value={plannedPersonCount}
-            onChangeText={handlePersonCountChange}
-          />
-        </View>
-
-        {/* ── PERSON NAME BOXES ─────────────────────────────────────────── */}
-        {validPersonCount
-          ? Array.from({ length: personCount }).map((_, i) => (
-            <View key={i} style={styles.inputWrapper}>
-              <Ionicons name="person-outline" size={20} color="#64748B" style={styles.inputIcon} />
-              <TextInput
-                style={styles.input}
-                placeholder={`Person ${i + 1} name`}
-                placeholderTextColor="#94A3B8"
-                autoCorrect={false}
-                value={plannedNames[i] || ''}
-                onChangeText={(val) => setName(i, val)}
-              />
-            </View>
-          ))
-          : null}
-
-        {/* ── STEP 4: VEHICLE NUMBER (BIKE/CAR only) ──────────────────── */}
-        {needsVehicle ? (
-          <>
-            <Text style={styles.sectionLabel}>4. Vehicle Registration Number</Text>
-            <View style={styles.inputWrapper}>
-              <Ionicons name="car-outline" size={20} color="#64748B" style={styles.inputIcon} />
-              <TextInput
-                style={styles.input}
-                placeholder="e.g. KA 01 AB 1234"
-                placeholderTextColor="#94A3B8"
-                autoCapitalize="characters"
-                autoCorrect={false}
-                maxLength={15}
-                value={vehicleNumber}
-                onChangeText={(t) => setVehicleNumber(t.toUpperCase())}
-              />
-            </View>
-
-            <Text style={styles.sectionLabel}>5. Starting Speedometer Evidence</Text>
-            <Text style={styles.helperText}>
-              Camera only — capture the speedometer reading before you begin.
-            </Text>
-
-            {checkingPhoto ? (
-              <View style={styles.checkingBox}>
-                <ActivityIndicator size="small" color="#2563EB" />
-                <Text style={styles.checkingText}>Checking photo...</Text>
-              </View>
-            ) : photo ? (
-              <View style={styles.previewBox}>
-                <Image source={{ uri: photo }} style={styles.previewImage} resizeMode="cover" />
-                {speedometerSkippedReason ? (
-                  <Text style={styles.speedometerSkippedText}>
-                    Number check could not run ({speedometerSkippedReason}). Photo accepted.
-                  </Text>
-                ) : null}
-                <TouchableOpacity style={styles.retakeBtn} onPress={takeSpeedometer}>
-                  <Ionicons name="camera-reverse-outline" size={16} color="#2563EB" style={{ marginRight: 6 }} />
-                  <Text style={styles.retakeBtnText}>Retake Photo</Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <View>
-                {speedometerCheckError ? (
-                  <View style={styles.speedometerErrorBox}>
-                    <Ionicons name="alert-circle-outline" size={18} color="#DC2626" style={{ marginRight: 8, marginTop: 1 }} />
-                    <Text style={styles.speedometerErrorText}>{speedometerCheckError}</Text>
-                  </View>
-                ) : null}
-
-                {speedometerFailedTries >= 3 && lastSpeedometerPhoto ? (
-                  <TouchableOpacity style={styles.useAnywayBtn} onPress={useAnyway} activeOpacity={0.85}>
-                    <Ionicons name="checkmark-circle-outline" size={18} color="#15803D" style={{ marginRight: 6 }} />
-                    <Text style={styles.useAnywayBtnText}>Use this photo anyway</Text>
-                  </TouchableOpacity>
-                ) : null}
-
-                <TouchableOpacity style={styles.cameraBtn} onPress={takeSpeedometer} activeOpacity={0.85}>
-                  <View style={styles.cameraIconBg}>
-                    <Ionicons name="camera" size={32} color="#2563EB" />
-                  </View>
-                  <Text style={styles.cameraBtnTitle}>Capture Speedometer Photo</Text>
-                  <Text style={styles.cameraBtnSub}>Camera only · Gallery upload not allowed</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-          </>
-        ) : null}
-
         {/* ── STEP: START RECOVERY ─────────────────────────────────────── */}
         <View style={styles.actionArea}>
           <TouchableOpacity
@@ -751,12 +721,14 @@ export default function StartRecoveryScreen({ route, navigation }) {
 
           {transportMode && !canStart ? (
             <Text style={styles.validationHint}>
-              {!plannedLocation
+              {needsVehicle && vehicleNumber.replace(/[\s-]/g, '').length < 4
+                ? 'Enter a valid vehicle registration number to proceed'
+                : needsPhoto && !photo
+                ? 'Take starting speedometer photo to proceed'
+                : !hasPersonToMeet
+                ? 'Enter the person to meet to proceed'
+                : !plannedLocation
                 ? 'Pick a location suggestion to proceed'
-                : !validPersonCount
-                ? 'Enter the number of persons (1–10)'
-                : needsVehicle
-                ? 'Enter vehicle number and take starting speedometer photo to proceed'
                 : 'Fill all required fields to proceed'}
             </Text>
           ) : null}

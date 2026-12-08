@@ -17,7 +17,7 @@ function initialYearMonth(selectedDate, todayKey) {
   return { year: y, month: m };
 }
 
-export default function DateCalendar({ visible, selectedDate, onSelect, onClose }) {
+export default function DateCalendar({ visible, selectedDate, onSelect, onClose, title = 'Select Next Visit Date' }) {
   const todayKey = getTodayISTKey();
   const [ym, setYm] = useState(() => initialYearMonth(selectedDate, todayKey));
 
@@ -36,7 +36,7 @@ export default function DateCalendar({ visible, selectedDate, onSelect, onClose 
     <View style={styles.overlay}>
       <View style={styles.card}>
         <View style={styles.topBar}>
-          <Text style={styles.title}>Select Next Visit Date</Text>
+          <Text style={styles.title}>{title}</Text>
           <TouchableOpacity
             onPress={onClose}
             style={styles.closeBtn}

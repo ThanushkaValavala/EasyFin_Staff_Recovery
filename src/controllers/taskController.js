@@ -272,11 +272,15 @@ exports.getCompletedTasks = async (req, res) => {
           voiceStoragePath: t.voiceStoragePath || '',
           startSpeedometerEvidenceId: t.startSpeedometerEvidenceId || '',
           endSpeedometerEvidenceId: t.endSpeedometerEvidenceId || '',
+          proofPhotoEvidenceId: t.proofPhotoEvidenceId || '',
           startSpeedometerUrl: t.startSpeedometerEvidenceId
             ? `/api/v1/recovery/evidence/${t.startSpeedometerEvidenceId}/image`
             : '',
           endSpeedometerUrl: t.endSpeedometerEvidenceId
             ? `/api/v1/recovery/evidence/${t.endSpeedometerEvidenceId}/image`
+            : '',
+          proofPhotoUrl: t.proofPhotoEvidenceId
+            ? `/api/v1/recovery/evidence/${t.proofPhotoEvidenceId}/image`
             : '',
           outcome: t.outcome || 'COMPLETED',
           visitNotes: t.visitNotes || '',
@@ -652,6 +656,7 @@ exports.completeTask = async (req, res) => {
       voiceStoragePath: session.voiceStoragePath || '',
       startSpeedometerEvidenceId: session.startSpeedometerEvidenceId || '',
       endSpeedometerEvidenceId: session.endSpeedometerEvidenceId || '',
+      proofPhotoEvidenceId: session.proofPhotoEvidenceId || '',
       outcome: session.outcome || session.nlpCategory || 'COMPLETED',
       visitNotes: session.visitRemarks || session.visitNotes || session.remarks || ''
     });

@@ -782,8 +782,8 @@ export default function TasksScreen({ navigation }) {
                         </View>
                       )}
 
-                      {/* Speedometer Image Thumbnails */}
-                      {(task.startSpeedometerEvidenceId || task.endSpeedometerEvidenceId) && (
+                      {/* Speedometer & Proof Image Thumbnails */}
+                      {(task.startSpeedometerEvidenceId || task.endSpeedometerEvidenceId || task.proofPhotoEvidenceId) && (
                         <View style={styles.photosRow}>
                           {task.startSpeedometerEvidenceId && (
                             <TouchableOpacity
@@ -811,6 +811,20 @@ export default function TasksScreen({ navigation }) {
                                 style={styles.photoThumb}
                               />
                               <Text style={styles.photoThumbLabel}>End Speedo</Text>
+                            </TouchableOpacity>
+                          )}
+                          {task.proofPhotoEvidenceId && (
+                            <TouchableOpacity
+                              style={styles.photoThumbContainer}
+                              onPress={() =>
+                                setModalImageUri(`${API_URL}/recovery/evidence/${task.proofPhotoEvidenceId}/image`)
+                              }
+                            >
+                              <Image
+                                source={{ uri: `${API_URL}/recovery/evidence/${task.proofPhotoEvidenceId}/image` }}
+                                style={styles.photoThumb}
+                              />
+                              <Text style={styles.photoThumbLabel}>Proof</Text>
                             </TouchableOpacity>
                           )}
                         </View>

@@ -431,10 +431,14 @@ function SessionCard({ session }) {
   const startLocalUri = session.startPhotoUri;
   const endEvidenceId = session.endSpeedometerEvidenceId;
   const endLocalUri = session.endPhotoUri;
+  const proofEvidenceId = session.proofPhotoEvidenceId ||
+    (Array.isArray(session.evidence) && session.evidence.find((e) => e.kind === 'EVIDENCE')?.evidenceId);
+  const proofLocalUri = session.proofPhotoUri;
 
   const hasStart = !!(startEvidenceId || startLocalUri);
   const hasEnd = !!(endEvidenceId || endLocalUri);
   const hasAnyPhoto = hasStart || hasEnd;
+  const hasProof = !!(proofEvidenceId || proofLocalUri);
 
   const vehicleLabel = session.vehicleType
     ? session.vehicleType.charAt(0).toUpperCase() + session.vehicleType.slice(1).toLowerCase()
@@ -742,6 +746,11 @@ function SessionCard({ session }) {
           {session.notMetReason ? (
             <Text style={styles.customerNotMetDetail}>Reason: {session.notMetReason}</Text>
           ) : null}
+          {session.nextFollowUpDate ? (
+            <Text style={styles.customerNotMetDetail}>
+              Next Follow-up Date: {formatShortDate(session.nextFollowUpDate) || session.nextFollowUpDate}
+            </Text>
+          ) : null}
         </View>
       ) : (
         /* customerMet is undefined — old recovery, show existing NLP badge */
@@ -886,6 +895,21 @@ function SessionCard({ session }) {
                 onOpen={(src) => setModalImage({ source: src, title: 'End Speedometer' })}
               />
             ) : null}
+          </View>
+        </View>
+      ) : null}
+
+      {/* Proof of recovery thumbnail */}
+      {hasProof ? (
+        <View style={styles.speedometerSection}>
+          <Text style={styles.speedometerSectionLabel}>Proof of recovery</Text>
+          <View style={styles.speedometerThumbnailsRow}>
+            <SpeedometerThumbnail
+              label="Proof"
+              evidenceId={proofEvidenceId}
+              localUri={proofLocalUri}
+              onOpen={(src) => setModalImage({ source: src, title: 'Proof of recovery' })}
+            />
           </View>
         </View>
       ) : null}

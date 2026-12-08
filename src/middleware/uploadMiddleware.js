@@ -71,6 +71,7 @@ upload.safeFieldsWithVoice = (fields) => (req, res, next) =>
 upload.safeFinishWithVoice = () => (req, res, next) =>
   uploadWithVoice.fields([
     { name: 'endPhoto', maxCount: 1 },
+    { name: 'proofPhoto', maxCount: 1 },
     { name: 'voice', maxCount: 1 }
   ])(req, res, (err) => {
     if (err) {

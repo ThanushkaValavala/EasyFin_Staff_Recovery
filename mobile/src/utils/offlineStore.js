@@ -219,6 +219,9 @@ export async function savePendingSession(session) {
     if (nextSession.endPhotoUri && !isInSpeedometerDir(nextSession.endPhotoUri)) {
       nextSession.endPhotoUri = await persistPhoto(nextSession.endPhotoUri);
     }
+    if (nextSession.proofPhotoUri && !isInSpeedometerDir(nextSession.proofPhotoUri)) {
+      nextSession.proofPhotoUri = await persistPhoto(nextSession.proofPhotoUri);
+    }
     list.push(nextSession);
     await writePending(list);
     console.log(
@@ -227,6 +230,7 @@ export async function savePendingSession(session) {
       'mode:', nextSession.transportMode || nextSession.vehicleType,
       'startPhoto:', nextSession.startPhotoUri ? 'present' : 'none',
       'endPhoto:', nextSession.endPhotoUri ? 'present' : 'none',
+      'proofPhoto:', nextSession.proofPhotoUri ? 'present' : 'none',
       'routePhoto:', nextSession.routePhotoUri ? 'present' : 'none',
       'voice:', nextSession.voiceUri ? 'present' : 'none',
       'customerMet:', nextSession.customerMet,
@@ -305,6 +309,107 @@ export async function syncPendingSessions() {
           String(session.sessionId).startsWith('SESS-') &&
           session.sessionId !== session.deviceSessionId &&
           !String(session.sessionId).startsWith('SESS-SYNC-');
+
+        if (session.proofPhotoUri) {
+          const endLoc = session.endLocation || {};
+          const proofMeta = {
+            distanceMeters: String(Math.round(session.distanceMeters || 0)),
+            durationSeconds: String(Math.round(session.durationSeconds || 0)),
+            movingSeconds: session.movingSeconds != null ? String(Math.round(session.movingSeconds)) : '',
+            idleSeconds: session.idleSeconds != null ? String(Math.round(session.idleSeconds)) : '',
+            unknownSeconds: session.unknownSeconds != null ? String(Math.round(session.unknownSeconds)) : '',
+            startAddress,
+            endAddress,
+            endLocation: JSON.stringify({
+              latitude: endLoc.latitude || 0,
+              longitude: endLoc.longitude || 0,
+              accuracy: endLoc.accuracy || 0,
+            }),
+            remarks: session.remarks || session.rawRemarks || '',
+            visitRemarks: session.visitRemarks || '',
+            nlpDetails: session.nlpDetails || '',
+            voiceDurationSeconds: session.voiceUri ? String(session.voiceDurationSeconds || 0) : '',
+          };
+          if (session.customerMet === true) {
+            proofMeta.customerMet = 'true';
+            proofMeta.customerNames = JSON.stringify(Array.isArray(session.customerNames) ? session.customerNames : []);
+            if (session.metAt) proofMeta.metAt = session.metAt;
+            if (session.recoveryForm) {
+              proofMeta.recoveryForm = JSON.stringify(session.recoveryForm);
+            }
+          } else if (session.customerMet === false) {
+            proofMeta.customerMet = 'false';
+            const nmr = session.notMetReason || session.visitRemarks || '';
+            if (nmr) proofMeta.notMetReason = nmr;
+            if (session.nextFollowUpDate) proofMeta.nextFollowUpDate = session.nextFollowUpDate;
+          }
+
+          if (hasBackendSession) {
+            const filesMap = {
+              proofPhoto: toFileUri(session.proofPhotoUri),
+              ...(session.endPhotoUri ? { endPhoto: toFileUri(session.endPhotoUri) } : {}),
+              ...(session.voiceUri ? { voice: toFileUri(session.voiceUri) } : {}),
+            };
+            await apiUploadFiles(
+              `/recovery/sessions/${session.sessionId}/finish`,
+              proofMeta,
+              filesMap
+            );
+            if (session.voiceUri) {
+              try {
+                await copyRecordingToCache(session.sessionId, session.voiceUri);
+              } catch (_) {}
+            }
+            if (Array.isArray(session.points) && session.points.length > 0) {
+              await apiPost(`/recovery/sessions/${session.sessionId}/points`, {
+                points: session.points,
+                incrementalDistanceMeters: 0,
+              }).catch(() => {});
+            }
+          } else {
+            const offlineProofMeta = {
+              ...proofMeta,
+              deviceSessionId: session.deviceSessionId,
+              sessionId: session.sessionId,
+              vehicleType: mode,
+              vehicleNumber: session.vehicleNumber || '',
+              startTime: session.startTime,
+              endTime: session.endTime,
+              startLocation: JSON.stringify(session.startLocation || null),
+              endLocation: JSON.stringify(session.endLocation || null),
+              points: JSON.stringify(session.points || []),
+              ...(session.plannedLocation ? { plannedLocation: JSON.stringify(session.plannedLocation) } : {}),
+              ...(session.plannedPersonCount != null ? { plannedPersonCount: String(session.plannedPersonCount) } : {}),
+              ...(Array.isArray(session.plannedNames) ? { plannedNames: JSON.stringify(session.plannedNames) } : {}),
+            };
+            const filesMap = {
+              proofPhoto: toFileUri(session.proofPhotoUri),
+              ...(session.startPhotoUri ? { startPhoto: toFileUri(session.startPhotoUri) } : {}),
+              ...(session.endPhotoUri ? { endPhoto: toFileUri(session.endPhotoUri) } : {}),
+              ...(session.voiceUri ? { voice: toFileUri(session.voiceUri) } : {}),
+            };
+            await apiUploadFiles('/recovery/sync', offlineProofMeta, filesMap);
+            if (session.voiceUri) {
+              try {
+                await copyRecordingToCache(session.sessionId || session.deviceSessionId, session.voiceUri);
+              } catch (_) {}
+            }
+          }
+
+          if (session.routePhotoUri) {
+            await apiUploadFile(
+              `/recovery/sessions/${session.sessionId}/evidence`,
+              { kind: 'ROUTE' },
+              'photo',
+              session.routePhotoUri
+            ).catch(() => {});
+          }
+          removePhoto(session.startPhotoUri);
+          removePhoto(session.endPhotoUri);
+          removePhoto(session.proofPhotoUri);
+          synced++;
+          continue;
+        }
 
         if (needsPhotos) {
           // If session was started online: start photo is already on server.

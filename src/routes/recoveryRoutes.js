@@ -62,7 +62,7 @@ router.get(
 // Flow routes — updated to support optional voice + new middleware
 router.post('/start-with-photo', protect, upload.safeStartWithVoice(), flow.startWithPhoto);
 router.post('/sessions/:sessionId/finish', protect, upload.safeFinishWithVoice(), flow.finishSession);
-router.post('/sessions/:sessionId/finish-walk', protect, upload.safeFieldsWithVoice([{ name: 'voice', maxCount: 1 }]), flow.finishSessionWalk);
+router.post('/sessions/:sessionId/finish-walk', protect, upload.safeFieldsWithVoice([{ name: 'proofPhoto', maxCount: 1 }, { name: 'endPhoto', maxCount: 1 }, { name: 'voice', maxCount: 1 }]), flow.finishSessionWalk);
 
 router.get('/evidence/:evidenceId/image', protect, evidenceController.getEvidenceImage);
 router.get('/history', protect, flow.getHistory);
@@ -73,6 +73,7 @@ router.post(
   upload.safeFieldsWithVoice([
     { name: 'startPhoto', maxCount: 1 },
     { name: 'endPhoto', maxCount: 1 },
+    { name: 'proofPhoto', maxCount: 1 },
     { name: 'voice', maxCount: 1 }
   ]),
   flow.syncOfflineSession

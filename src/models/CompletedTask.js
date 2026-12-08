@@ -31,8 +31,10 @@ const completedTaskSchema = new mongoose.Schema(
 
     startSpeedometerEvidenceId: { type: String, default: '' },
     endSpeedometerEvidenceId: { type: String, default: '' },
+    proofPhotoEvidenceId: { type: String, default: '' },
     startSpeedometerUrl: { type: String, default: '' },
     endSpeedometerUrl: { type: String, default: '' },
+    proofPhotoUrl: { type: String, default: '' },
 
     outcome: { type: String, default: 'COMPLETED' },
     visitNotes: { type: String, default: '' }

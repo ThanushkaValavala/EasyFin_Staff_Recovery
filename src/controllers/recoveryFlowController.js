@@ -203,6 +203,40 @@ const parseRecoveryForm = (raw) => {
   };
 };
 
+const parseNextFollowUpDate = (raw) => {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: null };
+  }
+  const str = String(raw).trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    return { ok: false, status: 400, message: 'nextFollowUpDate must be in YYYY-MM-DD format.' };
+  }
+  const [y, m, d] = str.split('-').map((n) => parseInt(n, 10));
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+    return { ok: false, status: 400, message: 'nextFollowUpDate must be a valid calendar date.' };
+  }
+  return { ok: true, nextFollowUpDate: str };
+};
+
+const resolveOutcomeForCustomerMet = (customerMet, recoveryForm) => {
+  if (customerMet === true) {
+    if (recoveryForm && recoveryForm.amountCollected > 0) return 'PAYMENT_COLLECTED';
+    if (recoveryForm && recoveryForm.promisedAmount > 0) return 'PAYMENT_PROMISED';
+    return 'CUSTOMER_CONTACTED';
+  }
+  return 'FOLLOW_UP_REQUIRED';
+};
+
+const parsePlannedNames = (raw) => {
+  let rawPlannedNames = parseJson(raw, raw);
+  if (!Array.isArray(rawPlannedNames)) rawPlannedNames = rawPlannedNames ? [String(rawPlannedNames)] : [];
+  return rawPlannedNames
+    .map((n) => String(n).trim().slice(0, 60))
+    .filter((n) => n.length > 0)
+    .slice(0, 10);
+};
+
 /**
  * Save a speedometer image. Try Supabase first; fall back to MongoDB binary.
  * Never throws — on Supabase failure falls back silently to mongo buffer storage.
@@ -240,7 +274,11 @@ const saveImage = async ({ file, sessionId, branchSlug, staffId, agentId, kind, 
     storagePath,
     fileSize: file.size,
     mimeType: file.mimetype,
-    caption: kind === 'START_SPEEDOMETER' ? 'Starting speedometer' : (kind === 'ROUTE' ? 'Route map snapshot' : 'Ending speedometer'),
+    caption: kind === 'START_SPEEDOMETER'
+      ? 'Starting speedometer'
+      : (kind === 'ROUTE'
+          ? 'Route map snapshot'
+          : (kind === 'EVIDENCE' ? 'Proof of recovery' : 'Ending speedometer')),
     latitude: Number(location && location.latitude) || 0,
     longitude: Number(location && location.longitude) || 0,
     data: fileData,
@@ -401,15 +439,16 @@ exports.startWithPhoto = async (req, res) => {
     // Transport mode: WALK, BIKE, CAR, OTHER
     const vehicleTypeRaw = String(req.body.vehicleType || req.body.transportMode || '').toUpperCase().trim();
     const isWalkLike = vehicleTypeRaw === 'WALK' || vehicleTypeRaw === 'OTHER';
-    const needsPhoto = vehicleTypeRaw === 'BIKE' || vehicleTypeRaw === 'CAR';
+    const isVehicleMode = vehicleTypeRaw === 'BIKE' || vehicleTypeRaw === 'CAR';
+    const requireSpeedometer = process.env.REQUIRE_SPEEDOMETER === 'true';
 
     // Vehicle validation for Bike/Car
     let vehicleNumber = '';
-    if (needsPhoto) {
+    if (isVehicleMode) {
       const vehicle = rules.validateVehicle(vehicleTypeRaw, req.body.vehicleNumber);
       if (vehicle && vehicle.error) return fail(res, 400, vehicle.error);
       vehicleNumber = (vehicle && vehicle.vehicleNumber) || String(req.body.vehicleNumber || '').trim().toUpperCase();
-      if (!req.file) return fail(res, 400, 'Starting speedometer photo is required for Bike/Car.');
+      if (requireSpeedometer && !req.file) return fail(res, 400, 'Starting speedometer photo is required for Bike/Car.');
     } else if (!isWalkLike) {
       return fail(res, 400, 'Invalid transport mode. Must be WALK, BIKE, CAR, or OTHER.');
     }
@@ -435,6 +474,19 @@ exports.startWithPhoto = async (req, res) => {
         if (vehicleTypeRaw) active.vehicleType = vehicleTypeRaw;
         if (vehicleNumber) active.vehicleNumber = vehicleNumber;
         if (evidence) active.startSpeedometerEvidenceId = evidence.evidenceId;
+        const activePlannedLoc = parseJson(req.body.plannedLocation, null);
+        if (activePlannedLoc && (activePlannedLoc.latitude || activePlannedLoc.name)) {
+          active.plannedLocation = {
+            name: String(activePlannedLoc.name || '').trim().slice(0, 200),
+            latitude: Number(activePlannedLoc.latitude) || 0,
+            longitude: Number(activePlannedLoc.longitude) || 0,
+          };
+        }
+        if (req.body.plannedPersonCount !== undefined && req.body.plannedPersonCount !== '') {
+          active.plannedPersonCount = Number(req.body.plannedPersonCount) || 0;
+        }
+        const activePlannedNames = parsePlannedNames(req.body.plannedNames);
+        if (activePlannedNames.length > 0) active.plannedNames = activePlannedNames;
         await active.save();
         return res.status(200).json({ success: true, message: 'Active recovery updated with transport details.', session: active });
       }
@@ -592,9 +644,12 @@ exports.finishSession = async (req, res) => {
     const cmBlock = parseCustomerMetBlock(req.body, hasVoice);
     if (cmBlock.ok === false) return fail(res, cmBlock.status, cmBlock.message);
 
-    // ── recoveryForm block (optional for older apps) ──────────────────────────
+    // ── recoveryForm block (optional for older apps; required when customerMet === true)
     const rfBlock = parseRecoveryForm(req.body.recoveryForm);
     if (rfBlock.ok === false) return fail(res, rfBlock.status, rfBlock.message);
+
+    const followUpBlock = parseNextFollowUpDate(req.body.nextFollowUpDate);
+    if (followUpBlock.ok === false) return fail(res, followUpBlock.status, followUpBlock.message);
 
     // Older-app path: customerMet absent → remarks required
     const remarks = String(req.body.remarks || '').trim();
@@ -609,14 +664,32 @@ exports.finishSession = async (req, res) => {
       return res.status(200).json({ success: true, message: 'This recovery is already finished.', session });
     }
 
-    // Only BIKE and CAR require end photo
+    const requireSpeedometer = process.env.REQUIRE_SPEEDOMETER === 'true';
     const vehicleType = String(session.vehicleType || '').toUpperCase();
-    const needsEndPhoto = vehicleType === 'BIKE' || vehicleType === 'CAR';
+    const needsEndPhoto = requireSpeedometer && (vehicleType === 'BIKE' || vehicleType === 'CAR');
 
     // endPhoto comes via req.file (set by safeFinishWithVoice) or req.files.endPhoto
-    const endPhotoFile = req.file ||
-      (req.files && req.files.endPhoto && req.files.endPhoto[0]);
+    const endPhotoFile = (req.files && req.files.endPhoto && req.files.endPhoto[0]) ||
+      (req.file && req.file.fieldname === 'endPhoto' ? req.file : null);
+    const proofPhotoFile = (req.files && req.files.proofPhoto && req.files.proofPhoto[0]) || null;
+
     if (needsEndPhoto && !endPhotoFile) return fail(res, 400, 'Ending speedometer photo is required.');
+
+    if (cmBlock.ok === true) {
+      const visitRemarksVal = String(req.body.visitRemarks || req.body.remarks || '').trim();
+      if (!visitRemarksVal && !hasVoice) {
+        return fail(res, 400, 'Visit remarks are required.');
+      }
+      if (!proofPhotoFile && !endPhotoFile && !session.proofPhotoEvidenceId) {
+        return fail(res, 400, 'Proof of recovery photo is required.');
+      }
+      if (cmBlock.customerMet === true && rfBlock.ok !== true) {
+        return fail(res, 400, 'Recovery form is required when customer was visited.');
+      }
+      if (cmBlock.customerMet === false && followUpBlock.ok !== true) {
+        return fail(res, 400, 'Next follow-up date is required when customer was not visited.');
+      }
+    }
 
     const endLocation = parseJson(req.body.endLocation, null);
     const slug = branchSlug(req);
@@ -634,6 +707,10 @@ exports.finishSession = async (req, res) => {
     if (endPhotoFile) {
       evidence = await saveImage({ file: endPhotoFile, sessionId, branchSlug: slug, staffId, agentId, kind: 'END_SPEEDOMETER', location: endLocation, models: req.models });
     }
+    let proofEvidence = null;
+    if (proofPhotoFile) {
+      proofEvidence = await saveImage({ file: proofPhotoFile, sessionId, branchSlug: slug, staffId, agentId, kind: 'EVIDENCE', location: endLocation, models: req.models });
+    }
 
     const endTime = new Date();
     session.endTime = endTime;
@@ -645,6 +722,10 @@ exports.finishSession = async (req, res) => {
       session.customerNames = cmBlock.customerNames;
       session.metAt = cmBlock.metAt;
       session.notMetReason = cmBlock.notMetReason;
+      session.outcome = resolveOutcomeForCustomerMet(cmBlock.customerMet, rfBlock.ok === true ? rfBlock.recoveryForm : null);
+      if (cmBlock.customerMet === false && followUpBlock.ok === true) {
+        session.nextFollowUpDate = followUpBlock.nextFollowUpDate;
+      }
     } else {
       let nlpSummary, nlpCategory, nlpDetails;
       try {
@@ -662,6 +743,7 @@ exports.finishSession = async (req, res) => {
     }
 
     if (evidence) session.endSpeedometerEvidenceId = evidence.evidenceId;
+    if (proofEvidence) session.proofPhotoEvidenceId = proofEvidence.evidenceId;
     session.durationSeconds = Number(req.body.durationSeconds) ||
       Math.round((endTime.getTime() - new Date(session.startTime).getTime()) / 1000);
     if (req.body.distanceMeters !== undefined && req.body.distanceMeters !== '') {
@@ -699,10 +781,13 @@ exports.finishSession = async (req, res) => {
         session.voiceDurationSeconds = Number(req.body.voiceDurationSeconds) || 0;
       }
     }
+    if (proofEvidence) session.proofPhotoEvidenceId = proofEvidence.evidenceId;
 
     const finalLocation = rules.pickLocation(endLocation);
     if (finalLocation) session.endLocation = finalLocation;
-    if (rfBlock.ok === true) session.recoveryForm = rfBlock.recoveryForm;
+    if (rfBlock.ok === true && !(cmBlock.ok === true && cmBlock.customerMet === false)) {
+      session.recoveryForm = rfBlock.recoveryForm;
+    }
     await session.save();
 
     if (req.models && req.models.Customer) {
@@ -759,8 +844,9 @@ exports.finishSessionWalk = async (req, res) => {
       return res.status(200).json({ success: true, message: 'This recovery is already finished.', session });
     }
 
+    const requireSpeedometer = process.env.REQUIRE_SPEEDOMETER === 'true';
     const vehicleType = String(session.vehicleType || '').toUpperCase();
-    if (vehicleType === 'BIKE' || vehicleType === 'CAR') {
+    if (requireSpeedometer && (vehicleType === 'BIKE' || vehicleType === 'CAR')) {
       return fail(res, 400, 'Ending speedometer photo is required for Bike/Car recovery. Use the finish endpoint with photo.');
     }
 
@@ -772,8 +858,13 @@ exports.finishSessionWalk = async (req, res) => {
     const rfBlock = parseRecoveryForm(req.body.recoveryForm);
     if (rfBlock.ok === false) return fail(res, rfBlock.status, rfBlock.message);
 
+    const followUpBlock = parseNextFollowUpDate(req.body.nextFollowUpDate);
+    if (followUpBlock.ok === false) return fail(res, followUpBlock.status, followUpBlock.message);
+
     const remarks = String(req.body.remarks || '').trim();
     if (cmBlock.ok === null && !remarks) return fail(res, 400, 'Remarks are required.');
+
+    const proofPhotoFile = (req.files && req.files.proofPhoto && req.files.proofPhoto[0]) || null;
 
     const endLocation = parseJson(req.body.endLocation, null);
     const slug = branchSlug(req);
@@ -787,6 +878,11 @@ exports.finishSessionWalk = async (req, res) => {
       }
     }
 
+    let proofEvidence = null;
+    if (proofPhotoFile) {
+      proofEvidence = await saveImage({ file: proofPhotoFile, sessionId, branchSlug: slug, staffId, agentId, kind: 'EVIDENCE', location: endLocation, models: req.models });
+    }
+
     const endTime = new Date();
     session.endTime = endTime;
     session.status = 'COMPLETED';
@@ -797,6 +893,10 @@ exports.finishSessionWalk = async (req, res) => {
       session.customerNames = cmBlock.customerNames;
       session.metAt = cmBlock.metAt;
       session.notMetReason = cmBlock.notMetReason;
+      session.outcome = resolveOutcomeForCustomerMet(cmBlock.customerMet, rfBlock.ok === true ? rfBlock.recoveryForm : null);
+      if (cmBlock.customerMet === false && followUpBlock.ok === true) {
+        session.nextFollowUpDate = followUpBlock.nextFollowUpDate;
+      }
     } else {
       let nlpSummary, nlpCategory, nlpDetails;
       try {
@@ -871,10 +971,13 @@ exports.finishSessionWalk = async (req, res) => {
         session.voiceDurationSeconds = Number(req.body.voiceDurationSeconds) || 0;
       }
     }
+    if (proofEvidence) session.proofPhotoEvidenceId = proofEvidence.evidenceId;
 
     const finalLocation = rules.pickLocation(endLocation);
     if (finalLocation) session.endLocation = finalLocation;
-    if (rfBlock.ok === true) session.recoveryForm = rfBlock.recoveryForm;
+    if (rfBlock.ok === true && !(cmBlock.ok === true && cmBlock.customerMet === false)) {
+      session.recoveryForm = rfBlock.recoveryForm;
+    }
     await session.save();
 
     if (req.models && req.models.Customer) {
@@ -952,6 +1055,10 @@ exports.getHistory = async (req, res) => {
           const endEv = sEvs.find((e) => e.kind === 'END_SPEEDOMETER');
           if (endEv) session.endSpeedometerEvidenceId = endEv.evidenceId;
         }
+        if (!session.proofPhotoEvidenceId) {
+          const proofEv = sEvs.find((e) => e.kind === 'EVIDENCE');
+          if (proofEv) session.proofPhotoEvidenceId = proofEv.evidenceId;
+        }
       }
     }
 
@@ -978,9 +1085,14 @@ exports.syncOfflineSession = async (req, res) => {
       (req.file && req.file.fieldname === 'startPhoto' ? req.file : null);
     const endPhotoFile = (req.files && req.files.endPhoto && req.files.endPhoto[0]) ||
       (req.file && req.file.fieldname === 'endPhoto' ? req.file : null);
+    const proofPhotoFile = (req.files && req.files.proofPhoto && req.files.proofPhoto[0]) || null;
     const voiceFile = req.files && req.files.voice && req.files.voice[0];
     const hasVoice = Boolean(voiceFile);
     const slug = branchSlug(req);
+    const requireSpeedometer = process.env.REQUIRE_SPEEDOMETER === 'true';
+
+    const followUpBlock = parseNextFollowUpDate(body.nextFollowUpDate);
+    if (followUpBlock.ok === false) return fail(res, followUpBlock.status, followUpBlock.message);
 
     // ── CASE 1: Session already exists in DB ──────────────────────────────────
     const existing = await RecoverySession.findOne({ deviceSessionId });
@@ -991,7 +1103,7 @@ exports.syncOfflineSession = async (req, res) => {
       }
 
       const vehicleType = String(existing.vehicleType || '').toUpperCase();
-      const needsPhoto = vehicleType === 'BIKE' || vehicleType === 'CAR';
+      const needsPhoto = requireSpeedometer && (vehicleType === 'BIKE' || vehicleType === 'CAR');
 
       if (needsPhoto && !endPhotoFile && !existing.endSpeedometerEvidenceId) {
         return fail(res, 400, 'Ending speedometer photo is required to finish BIKE/CAR recovery.');
@@ -1004,6 +1116,15 @@ exports.syncOfflineSession = async (req, res) => {
       // ── recoveryForm block (optional for older apps) ──────────────────────
       const rfBlock1 = parseRecoveryForm(body.recoveryForm);
       if (rfBlock1.ok === false) return fail(res, rfBlock1.status, rfBlock1.message);
+
+      if (cmBlock1.ok === true && proofPhotoFile) {
+        if (cmBlock1.customerMet === true && rfBlock1.ok !== true && !existing.recoveryForm) {
+          return fail(res, 400, 'Recovery form is required when customer was visited.');
+        }
+        if (cmBlock1.customerMet === false && followUpBlock.ok !== true && !existing.nextFollowUpDate) {
+          return fail(res, 400, 'Next follow-up date is required when customer was not visited.');
+        }
+      }
 
       const remarks = String(body.remarks || body.rawRemarks || existing.remarks || '').trim();
       if (cmBlock1.ok === null && !remarks) return fail(res, 400, 'Customer visit remarks are required.');
@@ -1031,6 +1152,19 @@ exports.syncOfflineSession = async (req, res) => {
         });
         existing.endSpeedometerEvidenceId = endEv.evidenceId;
       }
+      if (proofPhotoFile) {
+        const proofEv = await saveImage({
+          file: proofPhotoFile,
+          sessionId: existing.sessionId,
+          branchSlug: slug,
+          staffId,
+          agentId,
+          kind: 'EVIDENCE',
+          location: endLoc,
+          models: req.models
+        });
+        existing.proofPhotoEvidenceId = proofEv.evidenceId;
+      }
 
       existing.endTime = body.endTime ? new Date(body.endTime) : new Date();
       existing.status = 'COMPLETED';
@@ -1041,6 +1175,10 @@ exports.syncOfflineSession = async (req, res) => {
         existing.customerNames = cmBlock1.customerNames;
         existing.metAt = cmBlock1.metAt;
         existing.notMetReason = cmBlock1.notMetReason;
+        existing.outcome = resolveOutcomeForCustomerMet(cmBlock1.customerMet, rfBlock1.ok === true ? rfBlock1.recoveryForm : null);
+        if (cmBlock1.customerMet === false && followUpBlock.ok === true) {
+          existing.nextFollowUpDate = followUpBlock.nextFollowUpDate;
+        }
       } else {
         let nlpSummary, nlpCategory, nlpDetails;
         try {
@@ -1084,7 +1222,9 @@ exports.syncOfflineSession = async (req, res) => {
 
       const finalLoc = rules.pickLocation(endLoc);
       if (finalLoc) existing.endLocation = finalLoc;
-      if (rfBlock1.ok === true) existing.recoveryForm = rfBlock1.recoveryForm;
+      if (rfBlock1.ok === true && !(cmBlock1.ok === true && cmBlock1.customerMet === false)) {
+        existing.recoveryForm = rfBlock1.recoveryForm;
+      }
 
       await existing.save();
 
@@ -1118,22 +1258,22 @@ exports.syncOfflineSession = async (req, res) => {
 
     const vehicleTypeRaw = String(body.vehicleType || body.transportMode || 'WALK').toUpperCase().trim();
     const isWalkLike = vehicleTypeRaw === 'WALK' || vehicleTypeRaw === 'OTHER';
-    const needsPhotos = vehicleTypeRaw === 'BIKE' || vehicleTypeRaw === 'CAR';
+    const isVehicleMode = vehicleTypeRaw === 'BIKE' || vehicleTypeRaw === 'CAR';
 
-    if (!isWalkLike && !needsPhotos) {
+    if (!isWalkLike && !isVehicleMode) {
       return fail(res, 400, 'Invalid transport mode. Must be WALK, BIKE, CAR, or OTHER.');
     }
 
     let vehicleNumber = '';
-    if (needsPhotos) {
+    if (isVehicleMode) {
       const vCheck = rules.validateVehicle(vehicleTypeRaw, body.vehicleNumber);
       if (vCheck.error) return fail(res, 400, vCheck.error);
       vehicleNumber = vCheck.vehicleNumber;
 
-      if (!startPhotoFile) {
+      if (requireSpeedometer && !startPhotoFile) {
         return fail(res, 400, 'Starting speedometer photo is mandatory for BIKE and CAR offline synchronization.');
       }
-      if (!endPhotoFile) {
+      if (requireSpeedometer && !endPhotoFile) {
         return fail(res, 400, 'Ending speedometer photo is mandatory for BIKE and CAR offline synchronization.');
       }
     }
@@ -1145,6 +1285,15 @@ exports.syncOfflineSession = async (req, res) => {
     // ── recoveryForm block (optional for older apps) ──────────────────────
     const rfBlock2 = parseRecoveryForm(body.recoveryForm);
     if (rfBlock2.ok === false) return fail(res, rfBlock2.status, rfBlock2.message);
+
+    if (cmBlock2.ok === true && proofPhotoFile) {
+      if (cmBlock2.customerMet === true && rfBlock2.ok !== true) {
+        return fail(res, 400, 'Recovery form is required when customer was visited.');
+      }
+      if (cmBlock2.customerMet === false && followUpBlock.ok !== true) {
+        return fail(res, 400, 'Next follow-up date is required when customer was not visited.');
+      }
+    }
 
     const remarks = String(body.remarks || body.rawRemarks || '').trim();
     if (cmBlock2.ok === null && !remarks) return fail(res, 400, 'Customer visit remarks are required.');
@@ -1167,6 +1316,7 @@ exports.syncOfflineSession = async (req, res) => {
 
     let startEvidence = null;
     let endEvidence = null;
+    let proofEvidence2 = null;
 
     if (startPhotoFile) {
       startEvidence = await saveImage({
@@ -1189,6 +1339,19 @@ exports.syncOfflineSession = async (req, res) => {
         staffId,
         agentId,
         kind: 'END_SPEEDOMETER',
+        location: endLoc,
+        models: req.models
+      });
+    }
+
+    if (proofPhotoFile) {
+      proofEvidence2 = await saveImage({
+        file: proofPhotoFile,
+        sessionId,
+        branchSlug: slug,
+        staffId,
+        agentId,
+        kind: 'EVIDENCE',
         location: endLoc,
         models: req.models
       });
@@ -1246,9 +1409,31 @@ exports.syncOfflineSession = async (req, res) => {
         createPayload.voiceDurationSeconds = Number(body.voiceDurationSeconds) || 0;
       }
     }
-    if (rfBlock2.ok === true) {
+    if (rfBlock2.ok === true && !(cmBlock2.ok === true && cmBlock2.customerMet === false)) {
       createPayload.recoveryForm = rfBlock2.recoveryForm;
     }
+    if (cmBlock2.ok === true && cmBlock2.customerMet === false && followUpBlock.ok === true) {
+      createPayload.nextFollowUpDate = followUpBlock.nextFollowUpDate;
+    }
+
+    const plannedLocation2 = parseJson(body.plannedLocation, null);
+    const plannedPersonCount2 = body.plannedPersonCount !== undefined && body.plannedPersonCount !== ''
+      ? Number(body.plannedPersonCount) || 0
+      : undefined;
+    const plannedNames2 = parsePlannedNames(body.plannedNames);
+    if (plannedLocation2 && (plannedLocation2.latitude || plannedLocation2.name)) {
+      createPayload.plannedLocation = {
+        name: String(plannedLocation2.name || '').trim().slice(0, 200),
+        latitude: Number(plannedLocation2.latitude) || 0,
+        longitude: Number(plannedLocation2.longitude) || 0,
+      };
+    }
+    if (plannedPersonCount2 !== undefined) createPayload.plannedPersonCount = plannedPersonCount2;
+    if (plannedNames2.length > 0) createPayload.plannedNames = plannedNames2;
+
+    const computedOutcome = cmBlock2.ok === true
+      ? resolveOutcomeForCustomerMet(cmBlock2.customerMet, rfBlock2.ok === true ? rfBlock2.recoveryForm : null)
+      : (body.outcome || 'FOLLOW_UP_REQUIRED');
 
     const session = await RecoverySession.create({
       sessionId,
@@ -1261,7 +1446,7 @@ exports.syncOfflineSession = async (req, res) => {
       startTime: body.startTime ? new Date(body.startTime) : new Date(),
       endTime: body.endTime ? new Date(body.endTime) : new Date(),
       status: 'COMPLETED',
-      outcome: body.outcome || 'FOLLOW_UP_REQUIRED',
+      outcome: computedOutcome,
       vehicleType: vehicleTypeRaw,
       vehicleNumber,
       durationSeconds: Number(body.durationSeconds) || 0,
@@ -1273,6 +1458,7 @@ exports.syncOfflineSession = async (req, res) => {
       endAddress: body.endAddress ? String(body.endAddress).trim().slice(0, 300) : '',
       startSpeedometerEvidenceId: startEvidence ? startEvidence.evidenceId : '',
       endSpeedometerEvidenceId: endEvidence ? endEvidence.evidenceId : '',
+      proofPhotoEvidenceId: proofEvidence2 ? proofEvidence2.evidenceId : '',
       startLocation: rules.pickLocation(startLoc),
       endLocation: rules.pickLocation(endLoc),
       area: body.area || '',

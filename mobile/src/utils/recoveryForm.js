@@ -331,6 +331,9 @@ export function computeCompleteScreenState({
   visitedNames = [],
   visitRemarks = '',
   recoveryForm = null,
+  nextFollowUpDate = '',
+  needsProofPhoto = true,
+  hasProofPhoto = false,
 }) {
   const trimmedRemarks = String(visitRemarks || '').trim();
   const hasValidNames =
@@ -339,28 +342,37 @@ export function computeCompleteScreenState({
     visitedNames.some((n) => String(n || '').trim().length > 0);
   const photoCheckIdle = !checkingPhoto;
   const endPhotoReady = !needsEndPhoto || Boolean(hasEndPhoto);
-  const optionChosen = customerMet !== null && customerMet !== undefined;
+  const proofPhotoReady = !needsProofPhoto || Boolean(hasProofPhoto);
+  const optionChosen = customerMet === true || customerMet === false;
   const remarksValid = trimmedRemarks.length > 0;
   const hasSubmittedForm = Boolean(
     recoveryForm &&
       typeof recoveryForm === 'object' &&
       isValidDateKey(recoveryForm.nextVisitDate)
   );
+  const hasFollowUpDate = isValidDateKey(nextFollowUpDate);
 
   const canFillForm =
     !submitting &&
-    optionChosen &&
-    (customerMet === true ? hasValidNames : true) &&
+    customerMet === true &&
+    hasValidNames &&
     remarksValid;
+
+  const outcomeDetailsReady =
+    customerMet === true
+      ? hasValidNames && hasSubmittedForm
+      : customerMet === false
+      ? hasFollowUpDate
+      : false;
 
   const canEndRecovery =
     !submitting &&
     photoCheckIdle &&
     endPhotoReady &&
-    optionChosen &&
-    (customerMet === true ? hasValidNames : true) &&
     remarksValid &&
-    hasSubmittedForm;
+    optionChosen &&
+    outcomeDetailsReady &&
+    proofPhotoReady;
 
   let missingText = '';
   if (!submitting) {
@@ -368,14 +380,18 @@ export function computeCompleteScreenState({
       missingText = 'Checking speedometer photo...';
     } else if (needsEndPhoto && !hasEndPhoto) {
       missingText = 'Capture ending speedometer photo to proceed';
+    } else if (!remarksValid) {
+      missingText = 'Add remarks to continue';
     } else if (!optionChosen) {
       missingText = 'Select Visited or Not visited to proceed';
     } else if (customerMet === true && !hasValidNames) {
-      missingText = 'Enter at least one name to proceed';
-    } else if (!remarksValid) {
-      missingText = 'Add remarks to continue';
-    } else if (!hasSubmittedForm) {
-      missingText = 'Fill and submit the form to continue';
+      missingText = 'Enter person name to proceed';
+    } else if (customerMet === true && !hasSubmittedForm) {
+      missingText = 'Fill and submit the recovery form to continue';
+    } else if (customerMet === false && !hasFollowUpDate) {
+      missingText = 'Select Next Follow-up Date to continue';
+    } else if (needsProofPhoto && !hasProofPhoto) {
+      missingText = 'Capture proof of recovery photo to continue';
     }
   }
 
@@ -384,6 +400,7 @@ export function computeCompleteScreenState({
     canEndRecovery,
     missingText,
     hasSubmittedForm,
+    hasFollowUpDate,
   };
 }
 
@@ -399,6 +416,11 @@ function extractSessionCustomerNames(session) {
   if (session.customerName && String(session.customerName).trim()) {
     return [String(session.customerName).trim()];
   }
+  if (Array.isArray(session.plannedNames) && session.plannedNames.length > 0) {
+    return session.plannedNames
+      .map((n) => String(n || '').trim())
+      .filter(Boolean);
+  }
   return [];
 }
 
@@ -412,7 +434,7 @@ export function buildUpcomingVisitReminder(sessions, now = new Date()) {
 
   const byDate = new Map();
   for (const session of sessions) {
-    const nextDate = session?.recoveryForm?.nextVisitDate;
+    const nextDate = session?.recoveryForm?.nextVisitDate || session?.nextFollowUpDate;
     if (!isValidDateKey(nextDate)) continue;
     if (nextDate < todayKey) continue;
 

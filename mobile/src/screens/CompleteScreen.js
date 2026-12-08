@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, ScrollView,
   TextInput, Image, Alert, ActivityIndicator,
-  KeyboardAvoidingView, Platform,
+  KeyboardAvoidingView, Platform, Keyboard,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
@@ -14,9 +14,15 @@ import { formatDistance, formatDuration } from '../utils/geo';
 import { savePendingSession, copyRecordingToCache } from '../utils/offlineStore';
 import { persistPhoto, fileExists, removePhoto } from '../utils/photoFiles';
 import { checkHasNumbers } from '../utils/speedometerCheck';
-import { VOICE_NOTES_ENABLED, ROUTE_SNAPSHOT_ENABLED, SPEECH_TO_TEXT_ENABLED } from '../config/features';
+import {
+  VOICE_NOTES_ENABLED,
+  ROUTE_SNAPSHOT_ENABLED,
+  SPEECH_TO_TEXT_ENABLED,
+  SPEEDOMETER_ENABLED,
+} from '../config/features';
 import SpeechToEnglish, { appendRemarksText } from '../components/SpeechToEnglish';
 import RecoveryFormModal from '../components/RecoveryFormModal';
+import DateCalendar from '../components/DateCalendar';
 import {
   useKeyboardInset,
   scrollInputIntoView,
@@ -27,6 +33,7 @@ import {
   computeCompleteScreenState,
   formatRs,
   formatShortDate,
+  isValidDateKey,
 } from '../utils/recoveryForm';
 
 const MapsModule = ROUTE_SNAPSHOT_ENABLED ? require('react-native-maps') : null;
@@ -457,13 +464,18 @@ export default function CompleteScreen({ route, navigation }) {
   const sessionId = (session && (session.sessionId || session._id)) || `SESS-${Date.now()}`;
   const rawMode = (transportMode || session?.vehicleType || 'WALK').toUpperCase();
 
-  // WALK and OTHER do not require ending photo; BIKE and CAR require it
-  const needsEndPhoto = rawMode === 'BIKE' || rawMode === 'CAR';
+  // Speedometer photos are bypassed when SPEEDOMETER_ENABLED is false
+  const needsEndPhoto = SPEEDOMETER_ENABLED && (rawMode === 'BIKE' || rawMode === 'CAR');
 
-  // Pre-fill names from plannedNames (up to 5 editable slots, max 5)
+  // Pre-fill names from plannedNames (Person to meet from StartRecovery)
   const initialNames = (() => {
     const src = routePlannedNames || session?.plannedNames || [];
-    return src.slice(0, 5).map((n) => n || '');
+    const cleaned = src.slice(0, 5).map((n) => n || '').filter((n) => n.trim().length > 0);
+    if (cleaned.length > 0) return cleaned;
+    if (session?.customerName && String(session.customerName).trim()) {
+      return [String(session.customerName).trim()];
+    }
+    return [''];
   })();
 
   const [photo, setPhoto] = useState(null);
@@ -472,10 +484,17 @@ export default function CompleteScreen({ route, navigation }) {
     photoRef.current = nextUri;
     setPhoto(nextUri);
   };
+  const [proofPhoto, setProofPhoto] = useState(null);
+  const proofPhotoRef = useRef(null);
+  const updateProofPhoto = (nextUri) => {
+    proofPhotoRef.current = nextUri;
+    setProofPhoto(nextUri);
+  };
   const [checkingPhoto, setCheckingPhoto] = useState(false);
   const [speedometerFailedTries, setSpeedometerFailedTries] = useState(0);
   const [speedometerCheckError, setSpeedometerCheckError] = useState('');
   const [photoMissingError, setPhotoMissingError] = useState('');
+  const [proofPhotoMissingError, setProofPhotoMissingError] = useState('');
   const [speedometerSkippedReason, setSpeedometerSkippedReason] = useState(null);
   const [lastSpeedometerPhoto, setLastSpeedometerPhoto] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -566,10 +585,12 @@ export default function CompleteScreen({ route, navigation }) {
     );
   };
 
-  // ── Recovery form popup state ─────────────────────────────────────────────
+  // ── Recovery form popup & Not Visited follow-up calendar state ────────────
   const [formModalVisible, setFormModalVisible] = useState(false);
   const [formDraft, setFormDraft] = useState({ ...INITIAL_RECOVERY_FORM_DRAFT });
   const [recoveryForm, setRecoveryForm] = useState(null);
+  const [nextFollowUpDate, setNextFollowUpDate] = useState('');
+  const [followUpCalendarOpen, setFollowUpCalendarOpen] = useState(false);
 
   const scrollFocusedIntoView = (kbHeight, inputEl, fieldKey) => {
     if (!inputEl || kbHeight <= 0) return;
@@ -707,6 +728,35 @@ export default function CompleteScreen({ route, navigation }) {
     }
   };
 
+  const takeProofPhoto = async () => {
+    try {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert(
+          'Camera Permission Required',
+          'Camera access is required to capture the proof of recovery photo. Gallery uploads are not permitted.'
+        );
+        return;
+      }
+      const r = await ImagePicker.launchCameraAsync({
+        quality: 0.6,
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: false,
+        // Camera only — no gallery
+      });
+      if (!r.canceled && r.assets && r.assets[0] && r.assets[0].uri) {
+        const capturedUri = toFileUri(r.assets[0].uri);
+        const persistedUri = await persistPhoto(capturedUri);
+        const prevPhoto = proofPhotoRef.current;
+        updateProofPhoto(persistedUri);
+        if (prevPhoto && prevPhoto !== persistedUri) removePhoto(prevPhoto);
+        setProofPhotoMissingError('');
+      }
+    } catch (err) {
+      Alert.alert('Camera Error', err?.message || 'Could not capture proof photo. Please try again.');
+    }
+  };
+
   // ── Visited name helpers ──────────────────────────────────────────────────
   const setVisitedName = (idx, val) => {
     setVisitedNames((prev) => {
@@ -726,6 +776,7 @@ export default function CompleteScreen({ route, navigation }) {
   const trimmedRemarks = visitRemarks.trim();
   const hasValidNames = customerMet === true && visitedNames.some((n) => n.trim().length > 0);
   const hasEndPhoto = !needsEndPhoto || Boolean(toFileUri(photo));
+  const hasProofPhoto = Boolean(toFileUri(proofPhoto));
   const photoCheckIdle = !checkingPhoto;
   const optionChosen = customerMet !== null;
   const remarksValid = trimmedRemarks.length > 0;
@@ -743,6 +794,9 @@ export default function CompleteScreen({ route, navigation }) {
     visitedNames,
     visitRemarks,
     recoveryForm,
+    nextFollowUpDate,
+    needsProofPhoto: true,
+    hasProofPhoto,
   });
 
   const getMissingValidationText = () => missingValidationText;
@@ -757,6 +811,10 @@ export default function CompleteScreen({ route, navigation }) {
   };
 
   const completeRecovery = async () => {
+    if (!visitRemarks.trim()) {
+      Alert.alert('Remarks Required', 'Please enter visit remarks.');
+      return;
+    }
     if (customerMet === null) {
       Alert.alert('Required', 'Please select Visited or Not visited.');
       return;
@@ -772,15 +830,26 @@ export default function CompleteScreen({ route, navigation }) {
         Alert.alert('Names Required', 'Please enter at least one name for Visited.');
         return;
       }
-    }
-    if (!visitRemarks.trim()) {
-      Alert.alert('Remarks Required', 'Please enter visit remarks.');
+      if (!recoveryForm) {
+        Alert.alert('Form Required', 'Please fill and submit the recovery form.');
+        return;
+      }
+    } else if (!isValidDateKey(nextFollowUpDate)) {
+      Alert.alert('Next Follow-up Date Required', 'Please select Next Follow-up Date using the calendar.');
       return;
     }
-    if (!recoveryForm) {
-      Alert.alert('Form Required', 'Please fill and submit the recovery form.');
+
+    const finalProofPhoto = toFileUri(proofPhoto);
+    if (!finalProofPhoto) {
+      Alert.alert('Proof Photo Required', 'Please capture a proof of recovery photo using the camera.');
       return;
     }
+    if (!fileExists(finalProofPhoto)) {
+      updateProofPhoto(null);
+      setProofPhotoMissingError('The proof of recovery photo is no longer on this phone. Please retake it.');
+      return;
+    }
+    setProofPhotoMissingError('');
     const rawVoiceUri = VOICE_NOTES_ENABLED ? (customerMet ? voiceUri : notMetVoiceUri) : null;
     const activeVoiceUri = toFileUri(rawVoiceUri);
     const activeVoiceDuration = VOICE_NOTES_ENABLED ? (customerMet ? voiceDuration : notMetVoiceDuration) : 0;
@@ -893,74 +962,44 @@ export default function CompleteScreen({ route, navigation }) {
         nlpDetailsStr = '';
       } catch (_e) { }
 
-      if (!needsEndPhoto && !activeVoiceUri) {
-        // WALK / OTHER without voice: JSON finish endpoint
-        await apiPost(`/recovery/sessions/${sessionId}/finish-walk`, {
-          remarks: remarksText,
-          visitRemarks: finalRemarks,
-          customerMet,
-          customerNames,
-          metAt: metAt.trim() || null,
-          notMetReason: customerMet ? undefined : (finalNotMetReason || null),
-          distanceMeters: Math.round(dist || 0),
-          durationSeconds: Math.round(durationSeconds || 0),
-          movingSeconds: movingSeconds != null ? Math.round(movingSeconds) : null,
-          idleSeconds: idleSeconds != null ? Math.round(idleSeconds) : null,
-          unknownSeconds: unknownSeconds != null ? Math.round(unknownSeconds) : null,
-          startAddress: sAddr,
-          endAddress: eAddr,
-          startLocation: startLocPayload,
-          endLocation: endLocPayload,
-          startLatitude: startLat,
-          startLongitude: startLng,
-          startAccuracy: startAcc,
-          endLatitude: endLat,
-          endLongitude: endLng,
-          endAccuracy: endAcc,
-          nlpDetails: nlpDetailsStr,
-          recoveryForm,
-        });
-      } else {
-        // Multipart: photo and/or voice
-        const fields = {
-          customerId: route.params?.customerId || session?.customerRefId || '',
-          customerRefId: route.params?.customerId || session?.customerRefId || '',
-          remarks: remarksText,
-          visitRemarks: finalRemarks,
-          customerMet: String(customerMet),
-          customerNames: JSON.stringify(customerNames),
-          metAt: metAt.trim() || '',
-          notMetReason: customerMet ? '' : (finalNotMetReason || ''),
-          distanceMeters: String(Math.round(dist || 0)),
-          durationSeconds: String(Math.round(durationSeconds || 0)),
-          movingSeconds: movingSeconds != null ? String(Math.round(movingSeconds)) : '',
-          idleSeconds: idleSeconds != null ? String(Math.round(idleSeconds)) : '',
-          unknownSeconds: unknownSeconds != null ? String(Math.round(unknownSeconds)) : '',
-          startAddress: sAddr,
-          endAddress: eAddr,
-          startLocation: startLocPayload ? JSON.stringify(startLocPayload) : '',
-          endLocation: JSON.stringify(endLocPayload),
-          startLatitude: startLat != null ? String(startLat) : '',
-          startLongitude: startLng != null ? String(startLng) : '',
-          startAccuracy: startAcc != null ? String(startAcc) : '',
-          endLatitude: endLat != null ? String(endLat) : '',
-          endLongitude: endLng != null ? String(endLng) : '',
-          endAccuracy: endAcc != null ? String(endAcc) : '',
-          nlpDetails: nlpDetailsStr,
-          voiceDurationSeconds: activeVoiceUri ? String(activeVoiceDuration) : '',
-          recoveryForm: JSON.stringify(recoveryForm),
-        };
+      // Multipart upload with mandatory proofPhoto (plus optional endPhoto / voice)
+      const fields = {
+        customerId: route.params?.customerId || session?.customerRefId || '',
+        customerRefId: route.params?.customerId || session?.customerRefId || '',
+        remarks: remarksText,
+        visitRemarks: finalRemarks,
+        customerMet: String(customerMet),
+        customerNames: JSON.stringify(customerNames),
+        metAt: metAt.trim() || '',
+        notMetReason: customerMet ? '' : (finalNotMetReason || ''),
+        nextFollowUpDate: customerMet === false ? nextFollowUpDate : '',
+        distanceMeters: String(Math.round(dist || 0)),
+        durationSeconds: String(Math.round(durationSeconds || 0)),
+        movingSeconds: movingSeconds != null ? String(Math.round(movingSeconds)) : '',
+        idleSeconds: idleSeconds != null ? String(Math.round(idleSeconds)) : '',
+        unknownSeconds: unknownSeconds != null ? String(Math.round(unknownSeconds)) : '',
+        startAddress: sAddr,
+        endAddress: eAddr,
+        startLocation: startLocPayload ? JSON.stringify(startLocPayload) : '',
+        endLocation: JSON.stringify(endLocPayload),
+        startLatitude: startLat != null ? String(startLat) : '',
+        startLongitude: startLng != null ? String(startLng) : '',
+        startAccuracy: startAcc != null ? String(startAcc) : '',
+        endLatitude: endLat != null ? String(endLat) : '',
+        endLongitude: endLng != null ? String(endLng) : '',
+        endAccuracy: endAcc != null ? String(endAcc) : '',
+        nlpDetails: nlpDetailsStr,
+        voiceDurationSeconds: activeVoiceUri ? String(activeVoiceDuration) : '',
+        recoveryForm: customerMet === true && recoveryForm ? JSON.stringify(recoveryForm) : '',
+      };
 
-        const filesMap = {};
-        if (finalPhoto) filesMap.endPhoto = finalPhoto;
-        if (activeVoiceUri) filesMap.voice = activeVoiceUri;
+      const filesMap = {
+        proofPhoto: finalProofPhoto,
+      };
+      if (needsEndPhoto && finalPhoto) filesMap.endPhoto = finalPhoto;
+      if (activeVoiceUri) filesMap.voice = activeVoiceUri;
 
-        const endpoint = needsEndPhoto
-          ? `/recovery/sessions/${sessionId}/finish`
-          : `/recovery/sessions/${sessionId}/finish-walk`;
-
-        await apiUploadFiles(endpoint, fields, filesMap);
-      }
+      await apiUploadFiles(`/recovery/sessions/${sessionId}/finish`, fields, filesMap);
 
       if (activeVoiceUri && sessionId) {
         try {
@@ -971,12 +1010,18 @@ export default function CompleteScreen({ route, navigation }) {
       if (photoRef.current) {
         removePhoto(photoRef.current);
       }
+      if (proofPhotoRef.current) {
+        removePhoto(proofPhotoRef.current);
+      }
       handleFinishSuccess();
     } catch (e) {
       if (e.status === 409) {
         // Already finished — treat as success (idempotent)
         if (photoRef.current) {
           removePhoto(photoRef.current);
+        }
+        if (proofPhotoRef.current) {
+          removePhoto(proofPhotoRef.current);
         }
         handleFinishSuccess();
         return;
@@ -989,9 +1034,13 @@ export default function CompleteScreen({ route, navigation }) {
           setPhotoMissingError('The speedometer photo is no longer on this phone. Please retake it.');
           return;
         }
+        if (!fileExists(finalProofPhoto)) {
+          updateProofPhoto(null);
+          setProofPhotoMissingError('The proof of recovery photo is no longer on this phone. Please retake it.');
+          return;
+        }
         // Save offline, sync later
         try {
-          const finalStartPhoto = toFileUri(startPhotoUri || session?.startPhotoUri);
           await savePendingSession({
             deviceSessionId: session?.deviceSessionId || sessionId,
             sessionId: session?.sessionId || sessionId,
@@ -999,7 +1048,13 @@ export default function CompleteScreen({ route, navigation }) {
             staffId: session?.staffId,
             assignmentId: session?.assignmentId,
             customerId: session?.customerId,
+            customerRefId: route.params?.customerId || session?.customerRefId || '',
+            customerName: route.params?.customer?.customerName || session?.customerName || '',
+            area: route.params?.area || session?.area || '',
             loanId: session?.loanId,
+            plannedLocation: route.params?.plannedLocation || session?.plannedLocation || null,
+            plannedPersonCount: route.params?.plannedPersonCount || session?.plannedPersonCount || 1,
+            plannedNames: route.params?.plannedNames || session?.plannedNames || [],
             startTime: session?.startTime || session?.startedAt || new Date().toISOString(),
             endTime: new Date().toISOString(),
             status: 'COMPLETED',
@@ -1027,8 +1082,9 @@ export default function CompleteScreen({ route, navigation }) {
             endLatitude: endLat,
             endLongitude: endLng,
             endAccuracy: endAcc,
-            startPhotoUri: toFileUri(startPhotoUri || session?.startPhotoUri) || null,
+            startPhotoUri: needsEndPhoto ? (toFileUri(startPhotoUri || session?.startPhotoUri) || null) : null,
             endPhotoUri: needsEndPhoto ? (finalPhoto || null) : null,
+            proofPhotoUri: finalProofPhoto || null,
             routePhotoUri: ROUTE_SNAPSHOT_ENABLED ? (routeSnapshotUri || null) : null,
             voiceUri: activeVoiceUri || null,
             voiceDurationSeconds: activeVoiceUri ? activeVoiceDuration : null,
@@ -1036,7 +1092,8 @@ export default function CompleteScreen({ route, navigation }) {
             customerNames,
             metAt: metAt.trim() || null,
             notMetReason: customerMet ? null : (finalNotMetReason || null),
-            recoveryForm,
+            nextFollowUpDate: customerMet === false ? nextFollowUpDate : '',
+            recoveryForm: customerMet === true ? recoveryForm : null,
             points: allPoints || [],
             _syncStatus: 'PENDING',
           });
@@ -1058,6 +1115,9 @@ export default function CompleteScreen({ route, navigation }) {
           updatePhoto(null);
           setSpeedometerSkippedReason(null);
           setPhotoMissingError('The speedometer photo is no longer on this phone. Please retake it.');
+        } else if (!fileExists(finalProofPhoto)) {
+          updateProofPhoto(null);
+          setProofPhotoMissingError('The proof of recovery photo is no longer on this phone. Please retake it.');
         } else {
           Alert.alert('Submission Error', 'Could not read the photo or recording file on this phone. Please retake and try again.');
         }
@@ -1154,75 +1214,158 @@ export default function CompleteScreen({ route, navigation }) {
           </View>
         </View>
 
-        {/* ── ENDING SPEEDOMETER (BIKE/CAR ONLY) ────────────────────────── */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>
-            {needsEndPhoto ? '1. Ending Speedometer Image *' : '1. Ending Speedometer Image'}
-          </Text>
-          {!needsEndPhoto ? (
-            <View style={styles.naCard}>
-              <Ionicons name="checkmark-circle" size={20} color="#059669" style={{ marginRight: 8 }} />
-              <Text style={styles.naText}>
-                Not required for {rawMode === 'WALK' ? 'Walking' : 'Other'} mode
-              </Text>
-            </View>
-          ) : checkingPhoto ? (
-            <View style={styles.checkingBox}>
-              <ActivityIndicator size="small" color="#2563EB" />
-              <Text style={styles.checkingText}>Checking photo...</Text>
-            </View>
-          ) : photo ? (
-            <View style={styles.previewBox}>
-              <Image source={{ uri: photo }} style={styles.previewImage} resizeMode="cover" />
-              {speedometerSkippedReason ? (
-                <Text style={styles.speedometerSkippedText}>
-                  Number check could not run ({speedometerSkippedReason}). Photo accepted.
+        {/* ── ENDING SPEEDOMETER (BIKE/CAR ONLY, BYPASSED WHEN DISABLED) ── */}
+        {SPEEDOMETER_ENABLED ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>
+              {needsEndPhoto ? 'Ending Speedometer Image *' : 'Ending Speedometer Image'}
+            </Text>
+            {!needsEndPhoto ? (
+              <View style={styles.naCard}>
+                <Ionicons name="checkmark-circle" size={20} color="#059669" style={{ marginRight: 8 }} />
+                <Text style={styles.naText}>
+                  Not required for {rawMode === 'WALK' ? 'Walking' : 'Other'} mode
                 </Text>
-              ) : null}
-              <TouchableOpacity style={styles.retakeBtn} onPress={takeEndingPhoto}>
-                <Ionicons name="camera-reverse-outline" size={16} color="#2563EB" style={{ marginRight: 6 }} />
-                <Text style={styles.retakeBtnText}>Retake Photo</Text>
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <View>
-              {photoMissingError ? (
-                <View style={styles.speedometerErrorBox}>
-                  <Ionicons name="alert-circle-outline" size={18} color="#DC2626" style={{ marginRight: 8, marginTop: 1 }} />
-                  <Text style={styles.speedometerErrorText}>{photoMissingError}</Text>
-                </View>
-              ) : null}
-
-              {speedometerCheckError ? (
-                <View style={styles.speedometerErrorBox}>
-                  <Ionicons name="alert-circle-outline" size={18} color="#DC2626" style={{ marginRight: 8, marginTop: 1 }} />
-                  <Text style={styles.speedometerErrorText}>{speedometerCheckError}</Text>
-                </View>
-              ) : null}
-
-              {speedometerFailedTries >= 3 && lastSpeedometerPhoto ? (
-                <TouchableOpacity style={styles.useAnywayBtn} onPress={useAnyway} activeOpacity={0.85}>
-                  <Ionicons name="checkmark-circle-outline" size={18} color="#15803D" style={{ marginRight: 6 }} />
-                  <Text style={styles.useAnywayBtnText}>Use this photo anyway</Text>
+              </View>
+            ) : checkingPhoto ? (
+              <View style={styles.checkingBox}>
+                <ActivityIndicator size="small" color="#2563EB" />
+                <Text style={styles.checkingText}>Checking photo...</Text>
+              </View>
+            ) : photo ? (
+              <View style={styles.previewBox}>
+                <Image source={{ uri: photo }} style={styles.previewImage} resizeMode="cover" />
+                {speedometerSkippedReason ? (
+                  <Text style={styles.speedometerSkippedText}>
+                    Number check could not run ({speedometerSkippedReason}). Photo accepted.
+                  </Text>
+                ) : null}
+                <TouchableOpacity style={styles.retakeBtn} onPress={takeEndingPhoto}>
+                  <Ionicons name="camera-reverse-outline" size={16} color="#2563EB" style={{ marginRight: 6 }} />
+                  <Text style={styles.retakeBtnText}>Retake Photo</Text>
                 </TouchableOpacity>
-              ) : null}
+              </View>
+            ) : (
+              <View>
+                {photoMissingError ? (
+                  <View style={styles.speedometerErrorBox}>
+                    <Ionicons name="alert-circle-outline" size={18} color="#DC2626" style={{ marginRight: 8, marginTop: 1 }} />
+                    <Text style={styles.speedometerErrorText}>{photoMissingError}</Text>
+                  </View>
+                ) : null}
 
-              <TouchableOpacity style={styles.cameraBtn} onPress={takeEndingPhoto} activeOpacity={0.85}>
-                <View style={styles.cameraIconBox}>
-                  <Ionicons name="camera" size={32} color="#2563EB" />
-                </View>
-                <Text style={styles.cameraBtnTitle}>Capture Ending Speedometer</Text>
-                <Text style={styles.cameraBtnSub}>Camera only · One photo required</Text>
-              </TouchableOpacity>
-            </View>
-          )}
+                {speedometerCheckError ? (
+                  <View style={styles.speedometerErrorBox}>
+                    <Ionicons name="alert-circle-outline" size={18} color="#DC2626" style={{ marginRight: 8, marginTop: 1 }} />
+                    <Text style={styles.speedometerErrorText}>{speedometerCheckError}</Text>
+                  </View>
+                ) : null}
+
+                {speedometerFailedTries >= 3 && lastSpeedometerPhoto ? (
+                  <TouchableOpacity style={styles.useAnywayBtn} onPress={useAnyway} activeOpacity={0.85}>
+                    <Ionicons name="checkmark-circle-outline" size={18} color="#15803D" style={{ marginRight: 6 }} />
+                    <Text style={styles.useAnywayBtnText}>Use this photo anyway</Text>
+                  </TouchableOpacity>
+                ) : null}
+
+                <TouchableOpacity style={styles.cameraBtn} onPress={takeEndingPhoto} activeOpacity={0.85}>
+                  <View style={styles.cameraIconBox}>
+                    <Ionicons name="camera" size={32} color="#2563EB" />
+                  </View>
+                  <Text style={styles.cameraBtnTitle}>Capture Ending Speedometer</Text>
+                  <Text style={styles.cameraBtnSub}>Camera only · One photo required</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        ) : null}
+
+        {/* ── 1. VOICE TRANSLATION / REMARKS (MANDATORY) ────────────────── */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>1. Voice Translation & Remarks *</Text>
+          <View style={styles.outcomeSub}>
+            {SPEECH_TO_TEXT_ENABLED ? (
+              <SpeechToEnglish
+                onText={handleSpeechText}
+                disabled={submitting}
+              />
+            ) : null}
+
+            <Text style={[styles.subLabel, { marginTop: SPEECH_TO_TEXT_ENABLED ? 14 : 0 }]}>Add remarks *</Text>
+            <TextInput
+              ref={remarksInputRef}
+              style={styles.textArea}
+              placeholder="Enter visit remarks..."
+              placeholderTextColor="#94A3B8"
+              multiline
+              numberOfLines={4}
+              maxLength={MAX_VISIT_REMARKS_LENGTH}
+              value={visitRemarks}
+              onChangeText={handleRemarksChange}
+              onFocus={() => handleInputFocus(remarksInputRef, 'remarks')}
+              onBlur={() => handleInputBlur(remarksInputRef)}
+              onLayout={(e) => {
+                const h = e?.nativeEvent?.layout?.height || 0;
+                const grew = h > remarksBoxHeightRef.current && remarksBoxHeightRef.current > 0;
+                remarksBoxHeightRef.current = h;
+                if (grew && keyboardHeight > 0 && focusedFieldRef.current === 'remarks') {
+                  scrollFocusedIntoView(keyboardHeight, remarksInputRef, 'remarks');
+                }
+              }}
+              onContentSizeChange={() => {
+                if (keyboardHeight > 0 && focusedFieldRef.current === 'remarks') {
+                  scrollFocusedIntoView(keyboardHeight, remarksInputRef, 'remarks');
+                }
+              }}
+              onSelectionChange={(e) => {
+                const end = e?.nativeEvent?.selection?.end;
+                const prevEnd = remarksSelectionEndRef.current;
+                remarksSelectionEndRef.current = typeof end === 'number' ? end : null;
+                if (
+                  keyboardHeight > 0 &&
+                  focusedFieldRef.current === 'remarks' &&
+                  typeof end === 'number' &&
+                  (prevEnd == null || end !== prevEnd)
+                ) {
+                  scrollFocusedIntoView(keyboardHeight, remarksInputRef, 'remarks');
+                }
+              }}
+              textAlignVertical="top"
+            />
+            <Text style={styles.charCounter}>{visitRemarks.length} / {MAX_VISIT_REMARKS_LENGTH} characters</Text>
+            <Text style={styles.remarksHint}>
+              Spoken text is translated to English. Please check it before continuing.
+            </Text>
+            {remarksOverflowNote ? (
+              <Text style={styles.remarksOverflowNote}>{remarksOverflowNote}</Text>
+            ) : null}
+
+            {VOICE_NOTES_ENABLED ? (
+              <>
+                <Text style={[styles.subLabel, { marginTop: 14 }]}>Voice note (optional)</Text>
+                <VoiceRecorder
+                  onRecorded={(uri, dur) => {
+                    setVoiceUri(uri);
+                    setVoiceDuration(dur);
+                    setNotMetVoiceUri(uri);
+                    setNotMetVoiceDuration(dur);
+                  }}
+                  onCleared={() => {
+                    setVoiceUri(null);
+                    setVoiceDuration(0);
+                    setNotMetVoiceUri(null);
+                    setNotMetVoiceDuration(0);
+                  }}
+                />
+              </>
+            ) : null}
+          </View>
         </View>
 
-        {/* ── CUSTOMER VISITED / NOT VISITED ─────────────────────────────── */}
+        {/* ── 2. CUSTOMER VISITED / NOT VISITED ──────────────────────────── */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>2. Customer Visit Outcome *</Text>
 
-          {/* Option buttons */}
           <View style={styles.metRow}>
             <TouchableOpacity
               style={[styles.metBtn, customerMet === true && styles.metBtnActive]}
@@ -1249,174 +1392,144 @@ export default function CompleteScreen({ route, navigation }) {
             </TouchableOpacity>
           </View>
 
-          {/* ── VISITED / NOT VISITED SUB-FORM ────────────────────────────── */}
-          {customerMet !== null ? (
+          {customerMet === true ? (
             <View style={styles.outcomeSub}>
-              {customerMet === true ? (
-                <>
-                  <Text style={styles.subLabel}>Names of persons visited *</Text>
-                  {visitedNames.map((name, idx) => (
-                    <View key={idx} style={styles.nameRow}>
-                      <TextInput
-                        ref={(el) => {
-                          nameInputRefs.current[idx] = el;
-                        }}
-                        style={styles.nameInput}
-                        placeholder={`Person ${idx + 1} name`}
-                        placeholderTextColor="#94A3B8"
-                        value={name}
-                        onChangeText={(v) => setVisitedName(idx, v)}
-                        onFocus={() => handleInputFocus(nameInputRefs.current[idx], 'name')}
-                        onBlur={() => handleInputBlur(nameInputRefs.current[idx])}
-                        autoCorrect={false}
-                      />
-                      {visitedNames.length > 1 ? (
-                        <TouchableOpacity onPress={() => removeVisitedName(idx)} style={styles.removeNameBtn}>
-                          <Ionicons name="close-circle" size={20} color="#94A3B8" />
-                        </TouchableOpacity>
-                      ) : null}
-                    </View>
-                  ))}
-                  {visitedNames.length < 5 ? (
-                    <TouchableOpacity style={styles.addNameBtn} onPress={addAnotherName} activeOpacity={0.7}>
-                      <Ionicons name="add-circle-outline" size={16} color="#2563EB" style={{ marginRight: 6 }} />
-                      <Text style={styles.addNameBtnText}>+ Add another name</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                </>
-              ) : null}
-
-              {customerMet === false && VOICE_NOTES_ENABLED && !showTypedReason ? (
-                <>
-                  <Text style={styles.subLabel}>Reason for not visiting *</Text>
-                  <VoiceRecorder
-                    onRecorded={(uri, dur) => { setNotMetVoiceUri(uri); setNotMetVoiceDuration(dur); }}
-                    onCleared={() => { setNotMetVoiceUri(null); setNotMetVoiceDuration(0); }}
-                  />
-                  <TouchableOpacity
-                    style={styles.typeInsteadLink}
-                    onPress={() => setShowTypedReason(true)}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.typeInsteadText}>Type a reason instead</Text>
-                  </TouchableOpacity>
-                </>
-              ) : (
-                <>
-                  {SPEECH_TO_TEXT_ENABLED ? (
-                    <SpeechToEnglish
-                      onText={handleSpeechText}
-                      disabled={submitting}
-                    />
-                  ) : null}
-
-                  <Text style={[styles.subLabel, { marginTop: 14 }]}>Add remarks *</Text>
+              <Text style={styles.subLabel}>Names of persons visited *</Text>
+              {visitedNames.map((name, idx) => (
+                <View key={idx} style={styles.nameRow}>
                   <TextInput
-                    ref={remarksInputRef}
-                    style={styles.textArea}
-                    placeholder={customerMet ? 'Enter visit remarks...' : 'Enter reason for not visiting...'}
+                    ref={(el) => {
+                      nameInputRefs.current[idx] = el;
+                    }}
+                    style={styles.nameInput}
+                    placeholder={`Person ${idx + 1} name`}
                     placeholderTextColor="#94A3B8"
-                    multiline
-                    numberOfLines={4}
-                    maxLength={MAX_VISIT_REMARKS_LENGTH}
-                    value={visitRemarks}
-                    onChangeText={handleRemarksChange}
-                    onFocus={() => handleInputFocus(remarksInputRef, 'remarks')}
-                    onBlur={() => handleInputBlur(remarksInputRef)}
-                    onLayout={(e) => {
-                      const h = e?.nativeEvent?.layout?.height || 0;
-                      const grew = h > remarksBoxHeightRef.current && remarksBoxHeightRef.current > 0;
-                      remarksBoxHeightRef.current = h;
-                      if (grew && keyboardHeight > 0 && focusedFieldRef.current === 'remarks') {
-                        scrollFocusedIntoView(keyboardHeight, remarksInputRef, 'remarks');
-                      }
-                    }}
-                    onContentSizeChange={() => {
-                      if (keyboardHeight > 0 && focusedFieldRef.current === 'remarks') {
-                        scrollFocusedIntoView(keyboardHeight, remarksInputRef, 'remarks');
-                      }
-                    }}
-                    onSelectionChange={(e) => {
-                      const end = e?.nativeEvent?.selection?.end;
-                      const prevEnd = remarksSelectionEndRef.current;
-                      remarksSelectionEndRef.current = typeof end === 'number' ? end : null;
-                      if (
-                        keyboardHeight > 0 &&
-                        focusedFieldRef.current === 'remarks' &&
-                        typeof end === 'number' &&
-                        (prevEnd == null || end !== prevEnd)
-                      ) {
-                        scrollFocusedIntoView(keyboardHeight, remarksInputRef, 'remarks');
-                      }
-                    }}
-                    textAlignVertical="top"
+                    value={name}
+                    onChangeText={(v) => setVisitedName(idx, v)}
+                    onFocus={() => handleInputFocus(nameInputRefs.current[idx], 'name')}
+                    onBlur={() => handleInputBlur(nameInputRefs.current[idx])}
+                    autoCorrect={false}
                   />
-                  <Text style={styles.charCounter}>{visitRemarks.length} / {MAX_VISIT_REMARKS_LENGTH} characters</Text>
-                  <Text style={styles.remarksHint}>
-                    Spoken text is translated to English. Please check it before continuing.
-                  </Text>
-                  {remarksOverflowNote ? (
-                    <Text style={styles.remarksOverflowNote}>{remarksOverflowNote}</Text>
-                  ) : null}
-
-                  {customerMet === true && VOICE_NOTES_ENABLED ? (
-                    <>
-                      <Text style={[styles.subLabel, { marginTop: 14 }]}>Voice note (optional)</Text>
-                      <VoiceRecorder
-                        onRecorded={(uri, dur) => { setVoiceUri(uri); setVoiceDuration(dur); }}
-                        onCleared={() => { setVoiceUri(null); setVoiceDuration(0); }}
-                      />
-                    </>
-                  ) : null}
-
-                  {customerMet === false && VOICE_NOTES_ENABLED ? (
-                    <TouchableOpacity
-                      style={styles.typeInsteadLink}
-                      onPress={() => setShowTypedReason(false)}
-                      activeOpacity={0.7}
-                    >
-                      <Text style={styles.typeInsteadText}>Record voice note instead</Text>
+                  {visitedNames.length > 1 ? (
+                    <TouchableOpacity onPress={() => removeVisitedName(idx)} style={styles.removeNameBtn}>
+                      <Ionicons name="close-circle" size={20} color="#94A3B8" />
                     </TouchableOpacity>
                   ) : null}
-                </>
-              )}
+                </View>
+              ))}
+              {visitedNames.length < 5 ? (
+                <TouchableOpacity style={styles.addNameBtn} onPress={addAnotherName} activeOpacity={0.7}>
+                  <Ionicons name="add-circle-outline" size={16} color="#2563EB" style={{ marginRight: 6 }} />
+                  <Text style={styles.addNameBtnText}>+ Add another name</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
           ) : null}
         </View>
 
-        {/* ── RECOVERY FORM SECTION ──────────────────────────────────────── */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>3. Recovery Form *</Text>
-          {recoveryForm ? (
-            <View style={styles.formSubmittedBox}>
-              <View style={styles.formSubmittedHeader}>
-                <View style={styles.formSubmittedTitleRow}>
-                  <Ionicons name="checkmark-circle" size={18} color="#059669" style={{ marginRight: 6 }} />
-                  <Text style={styles.formSubmittedTitle}>Form submitted</Text>
+        {/* ── 3A. VISITED: EXISTING RECOVERY FORM ────────────────────────── */}
+        {customerMet === true ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>3. Recovery Form *</Text>
+            {recoveryForm ? (
+              <View style={styles.formSubmittedBox}>
+                <View style={styles.formSubmittedHeader}>
+                  <View style={styles.formSubmittedTitleRow}>
+                    <Ionicons name="checkmark-circle" size={18} color="#059669" style={{ marginRight: 6 }} />
+                    <Text style={styles.formSubmittedTitle}>Form submitted</Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={() => setFormModalVisible(true)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.editFormLink}>Edit form</Text>
+                  </TouchableOpacity>
                 </View>
+                <Text style={styles.formSubmittedSummary}>
+                  Visits: {recoveryForm.visitsCount} (met on {recoveryForm.visitsMetCount}) · Collected: {formatRs(recoveryForm.amountCollected)} · Next visit: {formatShortDate(recoveryForm.nextVisitDate)} · Promised: {formatRs(recoveryForm.promisedAmount)} · Address not found: {recoveryForm.addressNotFound ? 'Yes' : 'No'}
+                </Text>
+              </View>
+            ) : (
+              <>
                 <TouchableOpacity
+                  style={[styles.fillFormBtn, !canFillForm && styles.btnDisabled]}
                   onPress={() => setFormModalVisible(true)}
-                  activeOpacity={0.7}
+                  disabled={!canFillForm}
+                  activeOpacity={0.85}
                 >
-                  <Text style={styles.editFormLink}>Edit form</Text>
+                  <Ionicons name="document-text-outline" size={20} color="#FFFFFF" style={{ marginRight: 8 }} />
+                  <Text style={styles.fillFormBtnText}>Fill form (required)</Text>
+                </TouchableOpacity>
+                {!canFillForm ? (
+                  <Text style={styles.fieldHelperNote}>
+                    {!remarksValid
+                      ? 'Add remarks in step 1 to fill the recovery form.'
+                      : 'Enter person name above to fill the recovery form.'}
+                  </Text>
+                ) : null}
+              </>
+            )}
+          </View>
+        ) : null}
+
+        {/* ── 3B. NOT VISITED: NEXT FOLLOW-UP DATE (CALENDAR ONLY) ───────── */}
+        {customerMet === false ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>3. Next Follow-up Date *</Text>
+            <TouchableOpacity
+              style={styles.dateField}
+              onPress={() => {
+                Keyboard.dismiss();
+                setFollowUpCalendarOpen(true);
+              }}
+              activeOpacity={0.75}
+            >
+              <Ionicons
+                name="calendar-outline"
+                size={18}
+                color={nextFollowUpDate ? '#2563EB' : '#64748B'}
+                style={{ marginRight: 8 }}
+              />
+              <Text style={nextFollowUpDate ? styles.dateValueText : styles.datePlaceholder}>
+                {nextFollowUpDate ? formatShortDate(nextFollowUpDate) : 'Tap to pick date'}
+              </Text>
+              <Ionicons name="chevron-down" size={16} color="#94A3B8" />
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {/* ── 4. MANDATORY PROOF OF RECOVERY PHOTO (BOTH OUTCOMES) ───────── */}
+        {customerMet !== null ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>4. Upload a picture for proof of recovery *</Text>
+            {proofPhoto ? (
+              <View style={styles.previewBox}>
+                <Image source={{ uri: proofPhoto }} style={styles.previewImage} resizeMode="cover" />
+                <TouchableOpacity style={styles.retakeBtn} onPress={takeProofPhoto}>
+                  <Ionicons name="camera-reverse-outline" size={16} color="#2563EB" style={{ marginRight: 6 }} />
+                  <Text style={styles.retakeBtnText}>Retake Photo</Text>
                 </TouchableOpacity>
               </View>
-              <Text style={styles.formSubmittedSummary}>
-                Visits: {recoveryForm.visitsCount} (met on {recoveryForm.visitsMetCount}) · Collected: {formatRs(recoveryForm.amountCollected)} · Next visit: {formatShortDate(recoveryForm.nextVisitDate)} · Promised: {formatRs(recoveryForm.promisedAmount)} · Address not found: {recoveryForm.addressNotFound ? 'Yes' : 'No'}
-              </Text>
-            </View>
-          ) : (
-            <TouchableOpacity
-              style={[styles.fillFormBtn, !canFillForm && styles.btnDisabled]}
-              onPress={() => setFormModalVisible(true)}
-              disabled={!canFillForm}
-              activeOpacity={0.85}
-            >
-              <Ionicons name="document-text-outline" size={20} color="#FFFFFF" style={{ marginRight: 8 }} />
-              <Text style={styles.fillFormBtnText}>Fill form (required)</Text>
-            </TouchableOpacity>
-          )}
-        </View>
+            ) : (
+              <View>
+                {proofPhotoMissingError ? (
+                  <View style={styles.speedometerErrorBox}>
+                    <Ionicons name="alert-circle-outline" size={18} color="#DC2626" style={{ marginRight: 8, marginTop: 1 }} />
+                    <Text style={styles.speedometerErrorText}>{proofPhotoMissingError}</Text>
+                  </View>
+                ) : null}
+
+                <TouchableOpacity style={styles.cameraBtn} onPress={takeProofPhoto} activeOpacity={0.85}>
+                  <View style={styles.cameraIconBox}>
+                    <Ionicons name="camera" size={32} color="#2563EB" />
+                  </View>
+                  <Text style={styles.cameraBtnTitle}>Capture Proof Photo</Text>
+                  <Text style={styles.cameraBtnSub}>Camera only · Gallery selection not allowed</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        ) : null}
 
         {/* ── END RECOVERY BUTTON ──────────────────────────────────────────── */}
         <View style={styles.actionSection}>
@@ -1502,6 +1615,17 @@ export default function CompleteScreen({ route, navigation }) {
           setFormModalVisible(false);
         }}
         onClose={() => setFormModalVisible(false)}
+      />
+
+      <DateCalendar
+        visible={followUpCalendarOpen}
+        selectedDate={nextFollowUpDate}
+        title="Select Next Follow-up Date"
+        onSelect={(dateKey) => {
+          setNextFollowUpDate(dateKey);
+          setFollowUpCalendarOpen(false);
+        }}
+        onClose={() => setFollowUpCalendarOpen(false)}
       />
     </KeyboardAvoidingView>
   );
@@ -1704,4 +1828,27 @@ const styles = StyleSheet.create({
   formSubmittedTitle: { fontSize: 14, fontWeight: '800', color: '#15803D' },
   editFormLink: { fontSize: 13, fontWeight: '700', color: '#2563EB', textDecorationLine: 'underline' },
   formSubmittedSummary: { fontSize: 12, color: '#166534', lineHeight: 18, fontWeight: '500' },
+  fieldHelperNote: { fontSize: 12, color: '#64748B', marginTop: 8, fontWeight: '500' },
+  dateField: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+  },
+  dateValueText: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#0F172A',
+  },
+  datePlaceholder: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '500',
+    color: '#94A3B8',
+  },
 });

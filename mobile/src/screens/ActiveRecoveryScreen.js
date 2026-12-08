@@ -542,6 +542,10 @@ export default function ActiveRecoveryScreen({ route, navigation }) {
       vehicleNumber: vehicleNumber || session?.vehicleNumber || '',
       startPhotoUri: route.params?.startPhotoUri || session?.startPhotoUri || null,
       allPoints: pathRef.current,
+      plannedLocation: route.params?.plannedLocation || session?.plannedLocation || null,
+      plannedPersonCount: route.params?.plannedPersonCount || session?.plannedPersonCount || 1,
+      plannedNames: route.params?.plannedNames || session?.plannedNames || [],
+      area: route.params?.area || session?.area || '',
       customer: route.params?.customer || session?.customer,
       customerId: route.params?.customerId || session?.customerRefId || session?.customerId,
     });
