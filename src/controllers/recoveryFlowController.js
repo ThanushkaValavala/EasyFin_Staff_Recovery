@@ -686,7 +686,7 @@ exports.finishSession = async (req, res) => {
       if (cmBlock.customerMet === true && rfBlock.ok !== true) {
         return fail(res, 400, 'Recovery form is required when customer was visited.');
       }
-      if (cmBlock.customerMet === false && followUpBlock.ok !== true) {
+      if (cmBlock.customerMet === false && followUpBlock.ok !== true && (proofPhotoFile || !endPhotoFile)) {
         return fail(res, 400, 'Next follow-up date is required when customer was not visited.');
       }
     }
@@ -781,7 +781,6 @@ exports.finishSession = async (req, res) => {
         session.voiceDurationSeconds = Number(req.body.voiceDurationSeconds) || 0;
       }
     }
-    if (proofEvidence) session.proofPhotoEvidenceId = proofEvidence.evidenceId;
 
     const finalLocation = rules.pickLocation(endLocation);
     if (finalLocation) session.endLocation = finalLocation;
@@ -865,6 +864,15 @@ exports.finishSessionWalk = async (req, res) => {
     if (cmBlock.ok === null && !remarks) return fail(res, 400, 'Remarks are required.');
 
     const proofPhotoFile = (req.files && req.files.proofPhoto && req.files.proofPhoto[0]) || null;
+
+    if (cmBlock.ok === true && proofPhotoFile) {
+      if (cmBlock.customerMet === true && rfBlock.ok !== true) {
+        return fail(res, 400, 'Recovery form is required when customer was visited.');
+      }
+      if (cmBlock.customerMet === false && followUpBlock.ok !== true) {
+        return fail(res, 400, 'Next follow-up date is required when customer was not visited.');
+      }
+    }
 
     const endLocation = parseJson(req.body.endLocation, null);
     const slug = branchSlug(req);
