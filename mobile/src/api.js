@@ -5,8 +5,8 @@ import { API_URL } from './config';
 // Log the API URL once at module load so it's visible in the dev console
 console.log('[API] Base URL:', API_URL);
 
-async function request(method, path, body) {
-  const token = await SecureStore.getItemAsync('token');
+async function request(method, path, body, tokenKey = 'token') {
+  const token = await SecureStore.getItemAsync(tokenKey);
 
   // 10-second timeout so a sleeping Render instance doesn't hang the UI
   const ctrl = new AbortController();
@@ -66,6 +66,9 @@ export function toFileUri(uri) {
 export const apiGet = (path) => request('GET', path);
 export const apiPost = (path, body) => request('POST', path, body);
 export const apiPatch = (path, body) => request('PATCH', path, body);
+
+export const adminApiGet = (path) => request('GET', path, undefined, 'adminToken');
+export const adminApiPost = (path, body) => request('POST', path, body, 'adminToken');
 
 export async function apiUpload(path, fields, fileUri) {
   const token = await SecureStore.getItemAsync('token');

@@ -1,0 +1,211 @@
+import { useCallback, useState } from 'react';
+import {
+  View, Text, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator,
+} from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import { Ionicons } from '@expo/vector-icons';
+import * as SecureStore from 'expo-secure-store';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { adminApiGet } from '../api';
+
+export default function AdminDashboardScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
+  const [admin, setAdmin] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    try {
+      const cached = await SecureStore.getItemAsync('adminData');
+      if (cached) {
+        setAdmin(JSON.parse(cached));
+      }
+
+      try {
+        const res = await adminApiGet('/admin/me');
+        if (res && res.admin) {
+          setAdmin(res.admin);
+          await SecureStore.setItemAsync('adminData', JSON.stringify(res.admin));
+        }
+      } catch (e) {
+        if (e.status === 401 || e.status === 403) {
+          await SecureStore.deleteItemAsync('adminToken');
+          await SecureStore.deleteItemAsync('adminData');
+          navigation.reset({ index: 0, routes: [{ name: 'Entry' }] });
+          return;
+        }
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [navigation]);
+
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  const handleLogout = async () => {
+    await SecureStore.deleteItemAsync('adminToken');
+    await SecureStore.deleteItemAsync('adminData');
+    navigation.reset({ index: 0, routes: [{ name: 'Entry' }] });
+  };
+
+  if (loading) {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator size="large" color="#2563EB" />
+      </View>
+    );
+  }
+
+  return (
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={{ padding: 20, paddingTop: insets.top + 16, paddingBottom: 40 }}
+    >
+      {/* Header */}
+      <View style={styles.headerRow}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.portalLabel}>ADMIN PORTAL</Text>
+          <Text style={styles.branchName}>{admin?.branch || 'Branch'}</Text>
+          {admin?.name ? <Text style={styles.adminSub}>{admin.name}</Text> : null}
+        </View>
+        <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout} activeOpacity={0.8}>
+          <Ionicons name="log-out-outline" size={18} color="#DC2626" style={{ marginRight: 6 }} />
+          <Text style={styles.logoutText}>Logout</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Card 1: Assign Tasks (Excel upload) */}
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <View style={[styles.iconBg, { backgroundColor: '#EFF6FF' }]}>
+            <Ionicons name="document-text-outline" size={26} color="#2563EB" />
+          </View>
+          <View style={styles.cardBody}>
+            <Text style={styles.cardTitle}>Assign Tasks (Excel upload)</Text>
+            <View style={styles.badge}>
+              <Text style={styles.badgeText}>Coming soon</Text>
+            </View>
+          </View>
+        </View>
+      </View>
+
+      {/* Card 2: View Recovery Tasks */}
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <View style={[styles.iconBg, { backgroundColor: '#F5F3FF' }]}>
+            <Ionicons name="list-outline" size={26} color="#7C3AED" />
+          </View>
+          <View style={styles.cardBody}>
+            <Text style={styles.cardTitle}>View Recovery Tasks</Text>
+            <View style={styles.badge}>
+              <Text style={styles.badgeText}>Coming soon</Text>
+            </View>
+          </View>
+        </View>
+      </View>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#F1F5F9',
+  },
+  center: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#F1F5F9',
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 18,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  portalLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#2563EB',
+    letterSpacing: 1,
+    marginBottom: 2,
+  },
+  branchName: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  adminSub: {
+    fontSize: 13,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  logoutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  logoutText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#DC2626',
+  },
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 20,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  iconBg: {
+    width: 54,
+    height: 54,
+    borderRadius: 14,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 16,
+  },
+  cardBody: {
+    flex: 1,
+  },
+  cardTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#0F172A',
+    marginBottom: 6,
+  },
+  badge: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  badgeText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#475569',
+  },
+});
