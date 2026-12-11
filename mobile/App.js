@@ -2,6 +2,9 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import EntryScreen from './src/screens/EntryScreen';
+import AdminLoginScreen from './src/screens/AdminLoginScreen';
+import AdminDashboardScreen from './src/screens/AdminDashboardScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import DashboardScreen from './src/screens/DashboardScreen';
 import TasksScreen from './src/screens/TasksScreen';
@@ -17,7 +20,26 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <NavigationContainer>
-        <Stack.Navigator initialRouteName="Login">
+        <Stack.Navigator initialRouteName="Entry">
+          {/* Entry Screen (ADMIN / STAFF) */}
+          <Stack.Screen
+            name="Entry"
+            component={EntryScreen}
+            options={{ headerShown: false }}
+          />
+
+          {/* Admin Authentication & Dashboard */}
+          <Stack.Screen
+            name="AdminLogin"
+            component={AdminLoginScreen}
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="AdminDashboard"
+            component={AdminDashboardScreen}
+            options={{ headerShown: false }}
+          />
+
           {/* Mobile OTP Authentication */}
           <Stack.Screen
             name="Login"

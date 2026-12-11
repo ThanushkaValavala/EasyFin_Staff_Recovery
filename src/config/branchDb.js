@@ -13,6 +13,7 @@ const Loan = require('../models/Loan');
 const RecoveryReport = require('../models/RecoveryReport');
 const CompletedTask = require('../models/CompletedTask');
 const TaskAuditLog = require('../models/TaskAuditLog');
+const Admin = require('../models/Admin');
 
 let connBranch1 = null;
 let connBranch2 = null;
@@ -37,6 +38,7 @@ function registerBranchModels(conn) {
   const recoveryReportModel = conn.models.RecoveryReport || conn.model('RecoveryReport', RecoveryReport.schema);
   const completedTaskModel = conn.models.CompletedTask || conn.model('CompletedTask', CompletedTask.schema);
   const taskAuditLogModel = conn.models.TaskAuditLog || conn.model('TaskAuditLog', TaskAuditLog.schema);
+  const adminModel = conn.models.Admin || conn.model('Admin', Admin.schema);
 
   return {
     Staff: staffModel,
@@ -52,6 +54,7 @@ function registerBranchModels(conn) {
     RecoveryReport: recoveryReportModel,
     CompletedTask: completedTaskModel,
     TaskAuditLog: taskAuditLogModel,
+    Admin: adminModel,
   };
 }
 
@@ -135,8 +138,24 @@ function isBranchDbConnected(branch) {
   return false;
 }
 
+async function closeBranchDbs() {
+  const closers = [];
+  if (connBranch1) {
+    closers.push(connBranch1.close().catch(() => {}));
+    connBranch1 = null;
+    modelsBranch1 = null;
+  }
+  if (connBranch2) {
+    closers.push(connBranch2.close().catch(() => {}));
+    connBranch2 = null;
+    modelsBranch2 = null;
+  }
+  await Promise.all(closers);
+}
+
 module.exports = {
   connectBranchDbs,
+  closeBranchDbs,
   getModels,
   isBranchDbConnected,
 };
