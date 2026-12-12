@@ -5,6 +5,9 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import EntryScreen from './src/screens/EntryScreen';
 import AdminLoginScreen from './src/screens/AdminLoginScreen';
 import AdminDashboardScreen from './src/screens/AdminDashboardScreen';
+import AdminRecoveryTasksScreen from './src/screens/AdminRecoveryTasksScreen';
+import AdminLoanDetailsScreen from './src/screens/AdminLoanDetailsScreen';
+import AdminCustomerDetailsScreen from './src/screens/AdminCustomerDetailsScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import DashboardScreen from './src/screens/DashboardScreen';
 import TasksScreen from './src/screens/TasksScreen';
@@ -37,6 +40,21 @@ export default function App() {
           <Stack.Screen
             name="AdminDashboard"
             component={AdminDashboardScreen}
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="AdminRecoveryTasks"
+            component={AdminRecoveryTasksScreen}
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="AdminLoanDetails"
+            component={AdminLoanDetailsScreen}
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="AdminCustomerDetails"
+            component={AdminCustomerDetailsScreen}
             options={{ headerShown: false }}
           />
 
