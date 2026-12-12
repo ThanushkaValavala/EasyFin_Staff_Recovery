@@ -47,6 +47,7 @@ const recoverySessionSchema = new mongoose.Schema(
     }],
     startSpeedometerEvidenceId: { type: String, default: '' },
     endSpeedometerEvidenceId: { type: String, default: '' },
+    proofEvidenceId: { type: String, default: '' },
     remarks: { type: String, default: '' },
     rawRemarks: { type: String, default: '' },
     nlpSummary: { type: String, default: '' },
@@ -73,6 +74,7 @@ const recoverySessionSchema = new mongoose.Schema(
     customerNames: [{ type: String }],
     metAt: { type: Date },
     notMetReason: { type: String, default: '' },
+    nextFollowUpDate: { type: String, default: '' },
     plannedLocation: {
       name: { type: String },
       latitude: { type: Number },
@@ -88,6 +90,8 @@ const recoverySessionSchema = new mongoose.Schema(
         {
           visitsCount: { type: Number },
           visitsMetCount: { type: Number },
+          timesAssigned: { type: Number },
+          timesMet: { type: Number },
           amountCollected: { type: Number },
           nextVisitDate: { type: String },
           promisedAmount: { type: Number },

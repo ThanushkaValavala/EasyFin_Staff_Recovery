@@ -7,6 +7,7 @@ const evidenceController = require('../controllers/evidenceController');
 const { protect } = require('../middleware/authMiddleware');
 const upload = require('../middleware/uploadMiddleware');
 const flow = require('../controllers/recoveryFlowController');
+const visitStatsController = require('../controllers/visitStatsController');
 const places = require('../controllers/placesController');
 const transcribeController = require('../controllers/transcribeController');
 
@@ -61,8 +62,10 @@ router.get(
 
 // Flow routes — updated to support optional voice + new middleware
 router.post('/start-with-photo', protect, upload.safeStartWithVoice(), flow.startWithPhoto);
-router.post('/sessions/:sessionId/finish', protect, upload.safeFinishWithVoice(), flow.finishSession);
-router.post('/sessions/:sessionId/finish-walk', protect, upload.safeFieldsWithVoice([{ name: 'voice', maxCount: 1 }]), flow.finishSessionWalk);
+router.post('/sessions/:sessionId/finish', protect, upload.safeFinishWithProof(), flow.finishSession);
+router.post('/sessions/:sessionId/finish-walk', protect, upload.safeFieldsWithVoice([{ name: 'voice', maxCount: 1 }, { name: 'proofPhoto', maxCount: 1 }]), flow.finishSessionWalk);
+
+router.get('/customers/:customerId/visit-stats', protect, visitStatsController.getCustomerVisitStats);
 
 router.get('/evidence/:evidenceId/image', protect, evidenceController.getEvidenceImage);
 router.get('/history', protect, flow.getHistory);
@@ -73,7 +76,8 @@ router.post(
   upload.safeFieldsWithVoice([
     { name: 'startPhoto', maxCount: 1 },
     { name: 'endPhoto', maxCount: 1 },
-    { name: 'voice', maxCount: 1 }
+    { name: 'voice', maxCount: 1 },
+    { name: 'proofPhoto', maxCount: 1 }
   ]),
   flow.syncOfflineSession
 );

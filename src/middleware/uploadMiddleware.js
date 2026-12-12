@@ -136,4 +136,24 @@ upload.safeSingleAudio = (field = 'audio') => (req, res, next) =>
     return res.status(400).json({ success: false, message });
   });
 
+upload.safeFinishWithProof = () => (req, res, next) =>
+  uploadWithVoice.fields([
+    { name: 'endPhoto', maxCount: 1 },
+    { name: 'voice', maxCount: 1 },
+    { name: 'proofPhoto', maxCount: 1 }
+  ])(req, res, (err) => {
+    if (err) {
+      const message = err.code === 'LIMIT_FILE_SIZE' ? 'File is too large.' : err.message;
+      return res.status(400).json({ success: false, message });
+    }
+    const voiceFile = req.files && req.files.voice && req.files.voice[0];
+    if (voiceFile && voiceFile.size > 5 * 1024 * 1024) {
+      return res.status(400).json({ success: false, message: 'Voice file is too large (max 5 MB).' });
+    }
+    if (req.files && req.files.endPhoto && req.files.endPhoto[0]) {
+      req.file = req.files.endPhoto[0];
+    }
+    next();
+  });
+
 module.exports = upload;

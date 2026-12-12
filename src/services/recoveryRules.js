@@ -4,6 +4,7 @@ const memoryStore = require('./store');
 const { getIsConnected } = require('../config/db');
 
 const VEHICLE_TYPES = ['WALK', 'BIKE', 'CAR', 'OTHER'];
+const SPEEDOMETER_REQUIRED = process.env.SPEEDOMETER_REQUIRED === 'true';
 
 // Checks the vehicle type and number entered when a recovery starts.
 const validateVehicle = (vehicleType, vehicleNumber) => {
@@ -75,7 +76,7 @@ const validateCompletion = async ({ sessionId, staffId, paymentAmount, visitNote
   // Unknown session: the controller will answer with its own 404.
   if (!session) return null;
 
-  if (!hasSpeedometer) {
+  if (SPEEDOMETER_REQUIRED && !hasSpeedometer) {
     return 'A speedometer photo must be uploaded when the recovery starts.';
   }
 
@@ -104,6 +105,7 @@ const validateCompletion = async ({ sessionId, staffId, paymentAmount, visitNote
 
 module.exports = {
   VEHICLE_TYPES,
+  SPEEDOMETER_REQUIRED,
   validateVehicle,
   pickLocation,
   validateCompletion

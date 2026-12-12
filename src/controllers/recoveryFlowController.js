@@ -4,6 +4,7 @@ const { v4: uuidv4 } = require('uuid');
 
 const { getIsConnected } = require('../config/db');
 const rules = require('../services/recoveryRules');
+const { getVisitStats } = require('../services/customerVisitStats');
 const { summarize } = require('../services/nlpSummarizer');
 const storage = require('../services/storage');
 const evidenceController = require('./evidenceController');
@@ -11,6 +12,7 @@ const evidenceController = require('./evidenceController');
 const PHOTO_BUCKET = process.env.SUPABASE_PHOTO_BUCKET || 'photos';
 const VOICE_BUCKET = process.env.SUPABASE_VOICE_BUCKET || 'voices';
 const MAX_VISIT_REMARKS_LENGTH = 1000;
+const SPEEDOMETER_REQUIRED = process.env.SPEEDOMETER_REQUIRED === 'true';
 
 // Monkey-patch evidenceController.uploadEvidence to handle ROUTE evidence photos with Supabase storage
 const originalUploadEvidence = evidenceController.uploadEvidence;
@@ -143,22 +145,27 @@ const parseRecoveryForm = (raw) => {
     return { ok: false, status: 400, message: 'recoveryForm must be an object.' };
   }
 
-  if (
-    typeof obj.visitsCount !== 'number' ||
-    !Number.isInteger(obj.visitsCount) ||
-    obj.visitsCount < 0 ||
-    obj.visitsCount > 99
-  ) {
-    return { ok: false, status: 400, message: 'recoveryForm.visitsCount must be an integer between 0 and 99.' };
+  if (obj.visitsCount !== undefined) {
+    if (
+      typeof obj.visitsCount !== 'number' ||
+      !Number.isInteger(obj.visitsCount) ||
+      obj.visitsCount < 0 ||
+      obj.visitsCount > 99
+    ) {
+      return { ok: false, status: 400, message: 'recoveryForm.visitsCount must be an integer between 0 and 99.' };
+    }
   }
 
-  if (
-    typeof obj.visitsMetCount !== 'number' ||
-    !Number.isInteger(obj.visitsMetCount) ||
-    obj.visitsMetCount < 0 ||
-    obj.visitsMetCount > obj.visitsCount
-  ) {
-    return { ok: false, status: 400, message: 'recoveryForm.visitsMetCount must be an integer between 0 and visitsCount.' };
+  if (obj.visitsMetCount !== undefined) {
+    const maxMet = obj.visitsCount !== undefined ? obj.visitsCount : 99;
+    if (
+      typeof obj.visitsMetCount !== 'number' ||
+      !Number.isInteger(obj.visitsMetCount) ||
+      obj.visitsMetCount < 0 ||
+      obj.visitsMetCount > maxMet
+    ) {
+      return { ok: false, status: 400, message: 'recoveryForm.visitsMetCount must be an integer between 0 and visitsCount.' };
+    }
   }
 
   const colRes = validateFormAmount(obj.amountCollected, 'amountCollected');
@@ -189,17 +196,52 @@ const parseRecoveryForm = (raw) => {
     submittedAt = subDate;
   }
 
+  const recoveryForm = {
+    amountCollected: colRes.value,
+    nextVisitDate: obj.nextVisitDate,
+    promisedAmount: promRes.value,
+    addressNotFound: obj.addressNotFound,
+    submittedAt,
+  };
+  if (obj.visitsCount !== undefined) recoveryForm.visitsCount = obj.visitsCount;
+  if (obj.visitsMetCount !== undefined) recoveryForm.visitsMetCount = obj.visitsMetCount;
+
   return {
     ok: true,
-    recoveryForm: {
-      visitsCount: obj.visitsCount,
-      visitsMetCount: obj.visitsMetCount,
-      amountCollected: colRes.value,
-      nextVisitDate: obj.nextVisitDate,
-      promisedAmount: promRes.value,
-      addressNotFound: obj.addressNotFound,
-      submittedAt,
-    },
+    recoveryForm,
+  };
+};
+
+const validateNextFollowUpDate = (raw) => {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: null };
+  }
+  if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    return { ok: false, status: 400, message: 'nextFollowUpDate must be a valid YYYY-MM-DD date.' };
+  }
+  const [y, m, d] = raw.split('-').map((n) => parseInt(n, 10));
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+    return { ok: false, status: 400, message: 'nextFollowUpDate must be a valid calendar date.' };
+  }
+  const todayIst = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  if (raw < todayIst) {
+    return { ok: false, status: 400, message: 'nextFollowUpDate cannot be earlier than today.' };
+  }
+  return { ok: true, value: raw };
+};
+
+const attachServerVisitStats = async (recoveryForm, models, customerId, excludeSessionId) => {
+  const { timesAssigned, timesMet } = await getVisitStats(models, customerId, excludeSessionId);
+  return {
+    ...recoveryForm,
+    timesAssigned,
+    timesMet,
   };
 };
 
@@ -207,7 +249,7 @@ const parseRecoveryForm = (raw) => {
  * Save a speedometer image. Try Supabase first; fall back to MongoDB binary.
  * Never throws — on Supabase failure falls back silently to mongo buffer storage.
  */
-const saveImage = async ({ file, sessionId, branchSlug, staffId, agentId, kind, location, models }) => {
+const saveImage = async ({ file, sessionId, branchSlug, staffId, agentId, customerId, customerRefId, kind, location, models }) => {
   const actualAgentId = agentId || staffId;
   const evidenceId = `EVID-${Date.now()}-${uuidv4().substring(0, 6)}`;
   const EvidenceModel = models && models.Evidence;
@@ -228,11 +270,22 @@ const saveImage = async ({ file, sessionId, branchSlug, staffId, agentId, kind, 
     fileData = file.buffer;
   }
 
+  const caption =
+    kind === 'START_SPEEDOMETER'
+      ? 'Starting speedometer'
+      : kind === 'ROUTE'
+        ? 'Route map snapshot'
+        : kind === 'RECOVERY_PROOF'
+          ? 'Recovery proof photo'
+          : 'Ending speedometer';
+
   return EvidenceModel.create({
     evidenceId,
     sessionId,
     agentId: actualAgentId,
     staffId: actualAgentId,
+    ...(customerId !== undefined && customerId !== null ? { customerId } : {}),
+    ...(customerRefId ? { customerRefId } : {}),
     kind,
     fileName: `${kind.toLowerCase()}-${evidenceId}.jpg`,
     originalName: file.originalname || 'photo.jpg',
@@ -240,11 +293,21 @@ const saveImage = async ({ file, sessionId, branchSlug, staffId, agentId, kind, 
     storagePath,
     fileSize: file.size,
     mimeType: file.mimetype,
-    caption: kind === 'START_SPEEDOMETER' ? 'Starting speedometer' : (kind === 'ROUTE' ? 'Route map snapshot' : 'Ending speedometer'),
+    caption,
     latitude: Number(location && location.latitude) || 0,
     longitude: Number(location && location.longitude) || 0,
     data: fileData,
   });
+};
+
+const saveProofPhoto = async (opts) => {
+  if (!opts.file) return { ok: null };
+  try {
+    const evidence = await saveImage({ ...opts, kind: 'RECOVERY_PROOF' });
+    return { ok: true, evidence };
+  } catch (_err) {
+    return { ok: false };
+  }
 };
 
 const getAudioContentTypeFromFilename = (filename) => {
@@ -437,7 +500,7 @@ exports.startWithPhoto = async (req, res) => {
       const vehicle = rules.validateVehicle(vehicleTypeRaw, req.body.vehicleNumber);
       if (vehicle && vehicle.error) return fail(res, 400, vehicle.error);
       vehicleNumber = (vehicle && vehicle.vehicleNumber) || String(req.body.vehicleNumber || '').trim().toUpperCase();
-      if (!req.file) return fail(res, 400, 'Starting speedometer photo is required for Bike/Car.');
+      if (SPEEDOMETER_REQUIRED && !req.file) return fail(res, 400, 'Starting speedometer photo is required for Bike/Car.');
     } else if (!isWalkLike) {
       return fail(res, 400, 'Invalid transport mode. Must be WALK, BIKE, CAR, or OTHER.');
     }
@@ -656,6 +719,12 @@ exports.finishSession = async (req, res) => {
     const cmBlock = parseCustomerMetBlock(req.body, hasVoice);
     if (cmBlock.ok === false) return fail(res, cmBlock.status, cmBlock.message);
 
+    // ── nextFollowUpDate (Not met only; Met ignores it) ───────────────────────
+    const fupBlock = (cmBlock.ok === true && cmBlock.customerMet === false)
+      ? validateNextFollowUpDate(req.body.nextFollowUpDate)
+      : { ok: null };
+    if (fupBlock.ok === false) return fail(res, fupBlock.status, fupBlock.message);
+
     // ── recoveryForm block (optional for older apps) ──────────────────────────
     const rfBlock = parseRecoveryForm(req.body.recoveryForm);
     if (rfBlock.ok === false) return fail(res, rfBlock.status, rfBlock.message);
@@ -680,18 +749,34 @@ exports.finishSession = async (req, res) => {
     // endPhoto comes via req.file (set by safeFinishWithVoice) or req.files.endPhoto
     const endPhotoFile = req.file ||
       (req.files && req.files.endPhoto && req.files.endPhoto[0]);
-    if (needsEndPhoto && !endPhotoFile) return fail(res, 400, 'Ending speedometer photo is required.');
+    if (SPEEDOMETER_REQUIRED && needsEndPhoto && !endPhotoFile) return fail(res, 400, 'Ending speedometer photo is required.');
 
+    const proofPhotoFile = req.files && req.files.proofPhoto && req.files.proofPhoto[0];
     const endLocation = parseJson(req.body.endLocation, null);
     const slug = branchSlug(req);
 
-    // Voice upload BEFORE anything is persisted (Evidence, NLP, session fields, stats)
+    // Voice & proofPhoto upload BEFORE anything is persisted (Evidence, NLP, session fields, stats)
     let voiceResult = null;
     if (hasVoice) {
       voiceResult = await saveVoice(voiceFile, sessionId, slug);
       if (!voiceResult || !voiceResult.success) {
         return res.status(503).json({ success: false, message: 'Voice note could not be saved. Please try again.' });
       }
+    }
+
+    const proofRes = await saveProofPhoto({
+      file: proofPhotoFile,
+      sessionId,
+      branchSlug: slug,
+      staffId,
+      agentId,
+      customerId: session.customerId,
+      customerRefId: session.customerRefId,
+      location: endLocation,
+      models: req.models,
+    });
+    if (proofRes.ok === false) {
+      return res.status(503).json({ success: false, message: 'Proof photo could not be saved. Please try again.' });
     }
 
     let evidence = null;
@@ -726,6 +811,8 @@ exports.finishSession = async (req, res) => {
     }
 
     if (evidence) session.endSpeedometerEvidenceId = evidence.evidenceId;
+    if (proofRes.ok === true) session.proofEvidenceId = proofRes.evidence.evidenceId;
+    if (fupBlock.ok === true) session.nextFollowUpDate = fupBlock.value;
     session.durationSeconds = Number(req.body.durationSeconds) ||
       Math.round((endTime.getTime() - new Date(session.startTime).getTime()) / 1000);
     if (req.body.distanceMeters !== undefined && req.body.distanceMeters !== '') {
@@ -766,7 +853,14 @@ exports.finishSession = async (req, res) => {
 
     const finalLocation = rules.pickLocation(endLocation);
     if (finalLocation) session.endLocation = finalLocation;
-    if (rfBlock.ok === true) session.recoveryForm = rfBlock.recoveryForm;
+    if (rfBlock.ok === true) {
+      if (cmBlock.ok === true && cmBlock.customerMet === true) {
+        const custLookupId = session.customerRefId || session.adminLoanRef || session.customerId;
+        session.recoveryForm = await attachServerVisitStats(rfBlock.recoveryForm, req.models, custLookupId, session.sessionId);
+      } else {
+        session.recoveryForm = rfBlock.recoveryForm;
+      }
+    }
     await session.save();
 
     if (req.models && req.models.Customer) {
@@ -825,13 +919,19 @@ exports.finishSessionWalk = async (req, res) => {
     }
 
     const vehicleType = String(session.vehicleType || '').toUpperCase();
-    if (vehicleType === 'BIKE' || vehicleType === 'CAR') {
+    if (SPEEDOMETER_REQUIRED && (vehicleType === 'BIKE' || vehicleType === 'CAR')) {
       return fail(res, 400, 'Ending speedometer photo is required for Bike/Car recovery. Use the finish endpoint with photo.');
     }
 
     // ── customerMet block ─────────────────────────────────────────────────────
     const cmBlock = parseCustomerMetBlock(req.body, hasVoice);
     if (cmBlock.ok === false) return fail(res, cmBlock.status, cmBlock.message);
+
+    // ── nextFollowUpDate (Not met only; Met ignores it) ───────────────────────
+    const fupBlock = (cmBlock.ok === true && cmBlock.customerMet === false)
+      ? validateNextFollowUpDate(req.body.nextFollowUpDate)
+      : { ok: null };
+    if (fupBlock.ok === false) return fail(res, fupBlock.status, fupBlock.message);
 
     // ── recoveryForm block (optional for older apps) ──────────────────────────
     const rfBlock = parseRecoveryForm(req.body.recoveryForm);
@@ -840,10 +940,11 @@ exports.finishSessionWalk = async (req, res) => {
     const remarks = String(req.body.remarks || '').trim();
     if (cmBlock.ok === null && !remarks) return fail(res, 400, 'Remarks are required.');
 
+    const proofPhotoFile = req.files && req.files.proofPhoto && req.files.proofPhoto[0];
     const endLocation = parseJson(req.body.endLocation, null);
     const slug = branchSlug(req);
 
-    // Voice upload BEFORE anything is persisted (NLP, session fields, stats)
+    // Voice & proofPhoto upload BEFORE anything is persisted (NLP, session fields, stats)
     let voiceResult = null;
     if (hasVoice) {
       voiceResult = await saveVoice(voiceFile, sessionId, slug);
@@ -852,10 +953,27 @@ exports.finishSessionWalk = async (req, res) => {
       }
     }
 
+    const proofRes = await saveProofPhoto({
+      file: proofPhotoFile,
+      sessionId,
+      branchSlug: slug,
+      staffId,
+      agentId,
+      customerId: session.customerId,
+      customerRefId: session.customerRefId,
+      location: endLocation,
+      models: req.models,
+    });
+    if (proofRes.ok === false) {
+      return res.status(503).json({ success: false, message: 'Proof photo could not be saved. Please try again.' });
+    }
+
     const endTime = new Date();
     session.endTime = endTime;
     session.status = 'COMPLETED';
     session.visitRemarks = String(req.body.visitRemarks || '').trim().slice(0, MAX_VISIT_REMARKS_LENGTH);
+    if (proofRes.ok === true) session.proofEvidenceId = proofRes.evidence.evidenceId;
+    if (fupBlock.ok === true) session.nextFollowUpDate = fupBlock.value;
 
     if (cmBlock.ok === true) {
       session.customerMet = cmBlock.customerMet;
@@ -939,7 +1057,14 @@ exports.finishSessionWalk = async (req, res) => {
 
     const finalLocation = rules.pickLocation(endLocation);
     if (finalLocation) session.endLocation = finalLocation;
-    if (rfBlock.ok === true) session.recoveryForm = rfBlock.recoveryForm;
+    if (rfBlock.ok === true) {
+      if (cmBlock.ok === true && cmBlock.customerMet === true) {
+        const custLookupId = session.customerRefId || session.adminLoanRef || session.customerId;
+        session.recoveryForm = await attachServerVisitStats(rfBlock.recoveryForm, req.models, custLookupId, session.sessionId);
+      } else {
+        session.recoveryForm = rfBlock.recoveryForm;
+      }
+    }
     await session.save();
 
     if (req.models && req.models.Customer) {
@@ -1018,6 +1143,10 @@ exports.getHistory = async (req, res) => {
           const endEv = sEvs.find((e) => e.kind === 'END_SPEEDOMETER');
           if (endEv) session.endSpeedometerEvidenceId = endEv.evidenceId;
         }
+        if (!session.proofEvidenceId) {
+          const proofEv = sEvs.find((e) => e.kind === 'RECOVERY_PROOF');
+          if (proofEv) session.proofEvidenceId = proofEv.evidenceId;
+        }
       }
     }
 
@@ -1044,6 +1173,7 @@ exports.syncOfflineSession = async (req, res) => {
       (req.file && req.file.fieldname === 'startPhoto' ? req.file : null);
     const endPhotoFile = (req.files && req.files.endPhoto && req.files.endPhoto[0]) ||
       (req.file && req.file.fieldname === 'endPhoto' ? req.file : null);
+    const proofPhotoFile = req.files && req.files.proofPhoto && req.files.proofPhoto[0];
     const voiceFile = req.files && req.files.voice && req.files.voice[0];
     const hasVoice = Boolean(voiceFile);
     const slug = branchSlug(req);
@@ -1060,13 +1190,19 @@ exports.syncOfflineSession = async (req, res) => {
       const vehicleType = String(existing.vehicleType || '').toUpperCase();
       const needsPhoto = vehicleType === 'BIKE' || vehicleType === 'CAR';
 
-      if (needsPhoto && !endPhotoFile && !existing.endSpeedometerEvidenceId) {
+      if (SPEEDOMETER_REQUIRED && needsPhoto && !endPhotoFile && !existing.endSpeedometerEvidenceId) {
         return fail(res, 400, 'Ending speedometer photo is required to finish BIKE/CAR recovery.');
       }
 
       // ── customerMet block ─────────────────────────────────────────────────
       const cmBlock1 = parseCustomerMetBlock(body, hasVoice);
       if (cmBlock1.ok === false) return fail(res, cmBlock1.status, cmBlock1.message);
+
+      // ── nextFollowUpDate (Not met only; Met ignores it) ─────────────────────
+      const fupBlock1 = (cmBlock1.ok === true && cmBlock1.customerMet === false)
+        ? validateNextFollowUpDate(body.nextFollowUpDate)
+        : { ok: null };
+      if (fupBlock1.ok === false) return fail(res, fupBlock1.status, fupBlock1.message);
 
       // ── recoveryForm block (optional for older apps) ──────────────────────
       const rfBlock1 = parseRecoveryForm(body.recoveryForm);
@@ -1075,7 +1211,7 @@ exports.syncOfflineSession = async (req, res) => {
       const remarks = String(body.remarks || body.rawRemarks || existing.remarks || '').trim();
       if (cmBlock1.ok === null && !remarks) return fail(res, 400, 'Customer visit remarks are required.');
 
-      // Voice upload BEFORE anything is persisted (Evidence, NLP, session fields, stats)
+      // Voice & proofPhoto upload BEFORE anything is persisted (Evidence, NLP, session fields, stats)
       let voiceResult1 = null;
       if (hasVoice) {
         voiceResult1 = await saveVoice(voiceFile, existing.sessionId, slug);
@@ -1085,6 +1221,26 @@ exports.syncOfflineSession = async (req, res) => {
       }
 
       const endLoc = parseJson(body.endLocation, null);
+      const proofRes1 = await saveProofPhoto({
+        file: proofPhotoFile,
+        sessionId: existing.sessionId,
+        branchSlug: slug,
+        staffId,
+        agentId,
+        customerId: existing.customerId,
+        customerRefId: existing.customerRefId,
+        location: endLoc,
+        models: req.models,
+      });
+      if (proofRes1.ok === false) {
+        return res.status(503).json({ success: false, message: 'Proof photo could not be saved. Please try again.' });
+      }
+      if (proofRes1.ok === true) {
+        existing.proofEvidenceId = proofRes1.evidence.evidenceId;
+      }
+      if (fupBlock1.ok === true) {
+        existing.nextFollowUpDate = fupBlock1.value;
+      }
       if (endPhotoFile) {
         const endEv = await saveImage({
           file: endPhotoFile,
@@ -1151,7 +1307,14 @@ exports.syncOfflineSession = async (req, res) => {
 
       const finalLoc = rules.pickLocation(endLoc);
       if (finalLoc) existing.endLocation = finalLoc;
-      if (rfBlock1.ok === true) existing.recoveryForm = rfBlock1.recoveryForm;
+      if (rfBlock1.ok === true) {
+        if (cmBlock1.ok === true && cmBlock1.customerMet === true) {
+          const custLookupId = existing.customerRefId || existing.adminLoanRef || existing.customerId;
+          existing.recoveryForm = await attachServerVisitStats(rfBlock1.recoveryForm, req.models, custLookupId, existing.sessionId);
+        } else {
+          existing.recoveryForm = rfBlock1.recoveryForm;
+        }
+      }
 
       await existing.save();
 
@@ -1198,10 +1361,10 @@ exports.syncOfflineSession = async (req, res) => {
       if (vCheck.error) return fail(res, 400, vCheck.error);
       vehicleNumber = vCheck.vehicleNumber;
 
-      if (!startPhotoFile) {
+      if (SPEEDOMETER_REQUIRED && !startPhotoFile) {
         return fail(res, 400, 'Starting speedometer photo is mandatory for BIKE and CAR offline synchronization.');
       }
-      if (!endPhotoFile) {
+      if (SPEEDOMETER_REQUIRED && !endPhotoFile) {
         return fail(res, 400, 'Ending speedometer photo is mandatory for BIKE and CAR offline synchronization.');
       }
     }
@@ -1209,6 +1372,12 @@ exports.syncOfflineSession = async (req, res) => {
     // ── customerMet block ─────────────────────────────────────────────────
     const cmBlock2 = parseCustomerMetBlock(body, hasVoice);
     if (cmBlock2.ok === false) return fail(res, cmBlock2.status, cmBlock2.message);
+
+    // ── nextFollowUpDate (Not met only; Met ignores it) ─────────────────────
+    const fupBlock2 = (cmBlock2.ok === true && cmBlock2.customerMet === false)
+      ? validateNextFollowUpDate(body.nextFollowUpDate)
+      : { ok: null };
+    if (fupBlock2.ok === false) return fail(res, fupBlock2.status, fupBlock2.message);
 
     // ── recoveryForm block (optional for older apps) ──────────────────────
     const rfBlock2 = parseRecoveryForm(body.recoveryForm);
@@ -1224,13 +1393,65 @@ exports.syncOfflineSession = async (req, res) => {
     const startLoc = parseJson(body.startLocation, null);
     const endLoc = parseJson(body.endLocation, null);
 
-    // Voice upload BEFORE anything is persisted (Evidence, NLP, session creation, stats)
+    let assignmentId = body.assignmentId;
+    let customerId = body.customerId;
+    let customerRefId = String(body.customerRefId || '').trim();
+    let loanId = body.loanId;
+
+    let adminAssignmentId = null;
+    let adminLoanRef = null;
+    const rawSyncAdminAsgId = body.adminAssignmentId ? String(body.adminAssignmentId).trim() : '';
+    const rawSyncAdminLoanRef = body.adminLoanRef ? String(body.adminLoanRef).trim() : '';
+    if (rawSyncAdminAsgId && mongoose.Types.ObjectId.isValid(rawSyncAdminAsgId) && req.models && req.models.AdminTaskAssignment) {
+      const adminAsg = await req.models.AdminTaskAssignment.findOne({
+        _id: rawSyncAdminAsgId,
+        staffId: agentId
+      }).lean();
+      if (adminAsg) {
+        adminAssignmentId = adminAsg._id;
+        adminLoanRef = adminAsg.loanRef;
+        if (!customerRefId && adminAsg.memberId) customerRefId = adminAsg.memberId;
+      }
+    }
+    if (!adminLoanRef && rawSyncAdminLoanRef && mongoose.Types.ObjectId.isValid(rawSyncAdminLoanRef)) {
+      adminLoanRef = new mongoose.Types.ObjectId(rawSyncAdminLoanRef);
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(assignmentId)) {
+      const fallback = await Assignment.findOne({ $or: [{ agentId }, { staffId }] }).lean();
+      if (fallback) {
+        assignmentId = fallback._id;
+        customerId = fallback.customerId;
+        loanId = fallback.loanId;
+      } else {
+        assignmentId = agentId;
+        customerId = agentId;
+        loanId = agentId;
+      }
+    }
+
+    // Voice & proofPhoto upload BEFORE anything is persisted (Evidence, NLP, session creation, stats)
     let voiceResult2 = null;
     if (hasVoice) {
       voiceResult2 = await saveVoice(voiceFile, sessionId, slug);
       if (!voiceResult2 || !voiceResult2.success) {
         return res.status(503).json({ success: false, message: 'Voice note could not be saved. Please try again.' });
       }
+    }
+
+    const proofRes2 = await saveProofPhoto({
+      file: proofPhotoFile,
+      sessionId,
+      branchSlug: slug,
+      staffId,
+      agentId,
+      customerId: customerId || assignmentId,
+      customerRefId,
+      location: endLoc,
+      models: req.models,
+    });
+    if (proofRes2.ok === false) {
+      return res.status(503).json({ success: false, message: 'Proof photo could not be saved. Please try again.' });
     }
 
     let startEvidence = null;
@@ -1260,41 +1481,6 @@ exports.syncOfflineSession = async (req, res) => {
         location: endLoc,
         models: req.models
       });
-    }
-
-    let assignmentId = body.assignmentId;
-    let customerId = body.customerId;
-    let loanId = body.loanId;
-
-    let adminAssignmentId = null;
-    let adminLoanRef = null;
-    const rawSyncAdminAsgId = body.adminAssignmentId ? String(body.adminAssignmentId).trim() : '';
-    const rawSyncAdminLoanRef = body.adminLoanRef ? String(body.adminLoanRef).trim() : '';
-    if (rawSyncAdminAsgId && mongoose.Types.ObjectId.isValid(rawSyncAdminAsgId) && req.models && req.models.AdminTaskAssignment) {
-      const adminAsg = await req.models.AdminTaskAssignment.findOne({
-        _id: rawSyncAdminAsgId,
-        staffId: agentId
-      }).lean();
-      if (adminAsg) {
-        adminAssignmentId = adminAsg._id;
-        adminLoanRef = adminAsg.loanRef;
-      }
-    }
-    if (!adminLoanRef && rawSyncAdminLoanRef && mongoose.Types.ObjectId.isValid(rawSyncAdminLoanRef)) {
-      adminLoanRef = new mongoose.Types.ObjectId(rawSyncAdminLoanRef);
-    }
-
-    if (!mongoose.Types.ObjectId.isValid(assignmentId)) {
-      const fallback = await Assignment.findOne({ $or: [{ agentId }, { staffId }] }).lean();
-      if (fallback) {
-        assignmentId = fallback._id;
-        customerId = fallback.customerId;
-        loanId = fallback.loanId;
-      } else {
-        assignmentId = agentId;
-        customerId = agentId;
-        loanId = agentId;
-      }
     }
 
     const visitRemarks = String(body.visitRemarks || '').trim().slice(0, MAX_VISIT_REMARKS_LENGTH);
@@ -1332,8 +1518,19 @@ exports.syncOfflineSession = async (req, res) => {
         createPayload.voiceDurationSeconds = Number(body.voiceDurationSeconds) || 0;
       }
     }
+    if (proofRes2.ok === true) {
+      createPayload.proofEvidenceId = proofRes2.evidence.evidenceId;
+    }
+    if (fupBlock2.ok === true) {
+      createPayload.nextFollowUpDate = fupBlock2.value;
+    }
     if (rfBlock2.ok === true) {
-      createPayload.recoveryForm = rfBlock2.recoveryForm;
+      if (cmBlock2.ok === true && cmBlock2.customerMet === true) {
+        const custLookupId = customerRefId || adminLoanRef || customerId;
+        createPayload.recoveryForm = await attachServerVisitStats(rfBlock2.recoveryForm, req.models, custLookupId, sessionId);
+      } else {
+        createPayload.recoveryForm = rfBlock2.recoveryForm;
+      }
     }
 
     const session = await RecoverySession.create({
@@ -1343,6 +1540,7 @@ exports.syncOfflineSession = async (req, res) => {
       staffId,
       assignmentId,
       customerId: customerId || assignmentId,
+      customerRefId: customerRefId || '',
       loanId: loanId || assignmentId,
       startTime: body.startTime ? new Date(body.startTime) : new Date(),
       endTime: body.endTime ? new Date(body.endTime) : new Date(),
