@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, RefreshControl, Alert, TextInput, Modal, Image, Platform, Linking,
+  ActivityIndicator, RefreshControl, Alert, TextInput, Modal, Image, Platform,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
@@ -14,6 +14,7 @@ import { cacheHistory, getCachedHistory, getPendingSessions, syncPendingSessions
 import { VOICE_NOTES_ENABLED } from '../config/features';
 import { buildUpcomingVisitReminder, formatRs, formatShortDate } from '../utils/recoveryForm';
 import { useKeyboardInset, scrollInputIntoView } from '../utils/keyboardInset';
+import { downloadAndShareRecoveryPdf } from '../utils/pdfDownload';
 
 let activeProfileVoiceCard = null; // { sessionId, stop() }
 
@@ -474,21 +475,29 @@ function SessionCard({ session }) {
   // Recovery form PDF download
   const [formDownloading, setFormDownloading] = useState(false);
   const [formDownloadStatus, setFormDownloadStatus] = useState(null);
+  const [formDownloadError, setFormDownloadError] = useState('');
 
   const handleDownloadForm = async () => {
     if (formDownloading || isPending || !session.sessionId) return;
     setFormDownloading(true);
     setFormDownloadStatus(null);
+    setFormDownloadError('');
     try {
       const res = await apiGet(`/forms/sessions/${encodeURIComponent(session.sessionId)}/link`);
       const url = res?.url;
       if (!url || typeof url !== 'string') {
         throw new Error('Missing download link');
       }
-      await Linking.openURL(url);
+      await downloadAndShareRecoveryPdf({
+        url,
+        sessionId: session.sessionId,
+      });
       setFormDownloadStatus('success');
-    } catch (_err) {
+    } catch (err) {
+      console.warn('[ProfileScreen] PDF download failed:', err);
       setFormDownloadStatus('error');
+      const reason = err?.message ? `: ${err.message}` : '. Please try again.';
+      setFormDownloadError(`Could not download the form${reason}`);
     } finally {
       setFormDownloading(false);
     }
@@ -871,11 +880,11 @@ function SessionCard({ session }) {
                 </TouchableOpacity>
                 {formDownloadStatus === 'success' ? (
                   <Text style={styles.recoveryFormDownloadSuccess}>
-                    Your form is downloading. Check your notifications or Downloads.
+                    Recovery form opened.
                   </Text>
                 ) : formDownloadStatus === 'error' ? (
                   <Text style={styles.recoveryFormDownloadError}>
-                    Could not download the form. Please try again.
+                    {formDownloadError || 'Could not download the form. Please try again.'}
                   </Text>
                 ) : null}
               </>

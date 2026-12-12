@@ -335,6 +335,7 @@ exports.downloadRecoveryTaskFormPdf = async (req, res) => {
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('X-Session-Id', safeSessionId);
     res.setHeader('Cache-Control', 'no-store');
     return res.status(200).send(pdfBuffer);
   } catch (err) {

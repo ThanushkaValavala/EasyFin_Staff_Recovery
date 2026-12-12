@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const mongoose = require('mongoose');
 const branchDb = require('../config/branchDb');
 const { buildFormPdf, getFormMeta } = require('../services/formPdf');
 
@@ -141,10 +142,14 @@ exports.downloadFormPdf = async (req, res) => {
     const { RecoverySession, Staff } = models;
     const agentId = decoded.agentId;
     const staffId = String(agentId);
+    const idCandidates = [staffId];
+    if (mongoose.Types.ObjectId.isValid(staffId)) {
+      idCandidates.push(new mongoose.Types.ObjectId(staffId));
+    }
 
     const session = await RecoverySession.findOne({
       sessionId: decoded.sessionId,
-      $or: [{ agentId }, { staffId }]
+      $or: [{ agentId: { $in: idCandidates } }, { staffId: { $in: idCandidates } }]
     }).lean();
 
     if (!hasSubmittedForm(session)) {
@@ -165,11 +170,14 @@ exports.downloadFormPdf = async (req, res) => {
     }
 
     const pdfBuffer = await buildFormPdf(session, agent, branch);
+    const rawSessionId = String(session.sessionId || session._id || '');
+    const safeSessionId = rawSessionId.replace(/[^A-Za-z0-9_-]/g, '') || 'session';
     const { dateStamp, last4 } = getFormMeta(session);
     const filename = `EasyFin-Recovery-Form-${dateStamp}-${last4}.pdf`;
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('X-Session-Id', safeSessionId);
     res.setHeader('Cache-Control', 'no-store');
     return res.status(200).send(pdfBuffer);
   } catch (err) {

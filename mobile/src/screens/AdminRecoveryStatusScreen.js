@@ -6,19 +6,15 @@ import {
   StyleSheet,
   ScrollView,
   ActivityIndicator,
-  Platform,
-  Linking,
-  Share,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import * as SecureStore from 'expo-secure-store';
-import { File, Paths } from 'expo-file-system';
-import { downloadAsync, getContentUriAsync } from 'expo-file-system/legacy';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { adminApiGet } from '../api';
 import { API_URL } from '../config';
 import { formatRs, formatShortDate } from '../utils/recoveryForm';
+import { downloadAndShareRecoveryPdf } from '../utils/pdfDownload';
 
 function formatDateValue(val) {
   if (!val) return '-';
@@ -118,32 +114,21 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
         return;
       }
 
-      const filename = `EasyFin_Recovery_Form_${taskId}.pdf`;
-      const targetFile = new File(Paths.cache, filename);
       const url = `${API_URL}/admin/recovery-tasks/${encodeURIComponent(taskId)}/form-pdf`;
-      const result = await downloadAsync(url, targetFile.uri, {
+      await downloadAndShareRecoveryPdf({
+        url,
+        sessionId: taskId,
         headers: { Authorization: `Bearer ${token}` },
+        onAuthError: async () => {
+          await SecureStore.deleteItemAsync('adminToken');
+          await SecureStore.deleteItemAsync('adminData');
+          navigation.reset({ index: 0, routes: [{ name: 'Entry' }] });
+        },
       });
-
-      if (result.status === 401 || result.status === 403) {
-        await SecureStore.deleteItemAsync('adminToken');
-        await SecureStore.deleteItemAsync('adminData');
-        navigation.reset({ index: 0, routes: [{ name: 'Entry' }] });
-        return;
-      }
-
-      if (result.status !== 200) {
-        throw new Error('Could not download the recovery form. Please try again.');
-      }
-
-      if (Platform.OS === 'android') {
-        const contentUri = await getContentUriAsync(result.uri);
-        await Linking.openURL(contentUri);
-      } else {
-        await Share.share({ url: result.uri, title: filename });
-      }
-    } catch (_e) {
-      setFormDownloadError('Could not download the recovery form. Please try again.');
+    } catch (e) {
+      console.warn('[AdminRecoveryStatus] PDF download failed:', e);
+      const reason = e?.message ? `: ${e.message}` : '. Please try again.';
+      setFormDownloadError(`Could not download the recovery form${reason}`);
     } finally {
       setFormDownloading(false);
     }
@@ -228,7 +213,13 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
               <Text style={styles.sectionTitle}>Customer Outcome</Text>
               <DetailRow
                 label="Customer Outcome"
-                value={outcome}
+                value={
+                  outcome === 'Met'
+                    ? 'Customer Met'
+                    : outcome === 'Not Met'
+                    ? 'Customer Not Met'
+                    : outcome
+                }
                 isLast={outcome !== 'Not Met'}
               />
               {outcome === 'Not Met' ? (
