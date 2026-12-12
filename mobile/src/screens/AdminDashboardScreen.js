@@ -89,19 +89,22 @@ export default function AdminDashboardScreen({ navigation }) {
       </View>
 
       {/* Card 2: View Recovery Tasks */}
-      <View style={styles.card}>
+      <TouchableOpacity
+        style={styles.card}
+        onPress={() => navigation.navigate('AdminRecoveryTasks')}
+        activeOpacity={0.85}
+      >
         <View style={styles.cardHeader}>
           <View style={[styles.iconBg, { backgroundColor: '#F5F3FF' }]}>
             <Ionicons name="list-outline" size={26} color="#7C3AED" />
           </View>
           <View style={styles.cardBody}>
             <Text style={styles.cardTitle}>View Recovery Tasks</Text>
-            <View style={styles.badge}>
-              <Text style={styles.badgeText}>Coming soon</Text>
-            </View>
+            <Text style={styles.cardSub}>View branch customer loans & details</Text>
           </View>
+          <Ionicons name="chevron-forward" size={20} color="#64748B" />
         </View>
-      </View>
+      </TouchableOpacity>
     </ScrollView>
   );
 }
@@ -193,6 +196,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#0F172A',
     marginBottom: 6,
+  },
+  cardSub: {
+    fontSize: 13,
+    color: '#64748B',
   },
   badge: {
     alignSelf: 'flex-start',
