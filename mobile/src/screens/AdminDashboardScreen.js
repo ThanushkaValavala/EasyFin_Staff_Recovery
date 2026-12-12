@@ -73,20 +73,23 @@ export default function AdminDashboardScreen({ navigation }) {
         </TouchableOpacity>
       </View>
 
-      {/* Card 1: Assign Tasks (Excel upload) */}
-      <View style={styles.card}>
+      {/* Card 1: Assign Tasks */}
+      <TouchableOpacity
+        style={styles.card}
+        onPress={() => navigation.navigate('AdminAssignTasks')}
+        activeOpacity={0.85}
+      >
         <View style={styles.cardHeader}>
           <View style={[styles.iconBg, { backgroundColor: '#EFF6FF' }]}>
-            <Ionicons name="document-text-outline" size={26} color="#2563EB" />
+            <Ionicons name="person-add-outline" size={26} color="#2563EB" />
           </View>
           <View style={styles.cardBody}>
-            <Text style={styles.cardTitle}>Assign Tasks (Excel upload)</Text>
-            <View style={styles.badge}>
-              <Text style={styles.badgeText}>Coming soon</Text>
-            </View>
+            <Text style={styles.cardTitle}>Assign Tasks</Text>
+            <Text style={styles.cardSub}>Assign branch customer tasks to field agents</Text>
           </View>
+          <Ionicons name="chevron-forward" size={20} color="#64748B" />
         </View>
-      </View>
+      </TouchableOpacity>
 
       {/* Card 2: View Recovery Tasks */}
       <TouchableOpacity

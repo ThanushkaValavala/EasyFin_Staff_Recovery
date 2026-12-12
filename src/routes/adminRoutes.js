@@ -3,11 +3,17 @@ const router = express.Router();
 
 const adminAuthController = require('../controllers/adminAuthController');
 const adminRecoveryTasksController = require('../controllers/adminRecoveryTasksController');
+const adminAssignTasksController = require('../controllers/adminAssignTasksController');
 const { adminProtect } = require('../middleware/authMiddleware');
 
 router.post('/auth/login', adminAuthController.login);
 router.get('/me', adminProtect, adminAuthController.getMe);
 router.get('/recovery-tasks', adminProtect, adminRecoveryTasksController.listRecoveryTasks);
 router.get('/recovery-tasks/:id', adminProtect, adminRecoveryTasksController.getRecoveryTaskById);
+
+router.get('/assign-tasks/:loanId/summary', adminProtect, adminAssignTasksController.getAssignSummary);
+router.get('/assign-tasks/:loanId/available-agents', adminProtect, adminAssignTasksController.getAvailableAgents);
+router.post('/assign-tasks/:loanId/assign', adminProtect, adminAssignTasksController.assignTask);
+router.get('/assign-tasks/:loanId/history', adminProtect, adminAssignTasksController.getAssignHistory);
 
 module.exports = router;

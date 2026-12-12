@@ -8,6 +8,10 @@ import AdminDashboardScreen from './src/screens/AdminDashboardScreen';
 import AdminRecoveryTasksScreen from './src/screens/AdminRecoveryTasksScreen';
 import AdminLoanDetailsScreen from './src/screens/AdminLoanDetailsScreen';
 import AdminCustomerDetailsScreen from './src/screens/AdminCustomerDetailsScreen';
+import AdminAssignTasksScreen from './src/screens/AdminAssignTasksScreen';
+import AdminAssignCustomerScreen from './src/screens/AdminAssignCustomerScreen';
+import AdminAssignConfirmScreen from './src/screens/AdminAssignConfirmScreen';
+import AdminAssignmentHistoryScreen from './src/screens/AdminAssignmentHistoryScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import DashboardScreen from './src/screens/DashboardScreen';
 import TasksScreen from './src/screens/TasksScreen';
@@ -55,6 +59,26 @@ export default function App() {
           <Stack.Screen
             name="AdminCustomerDetails"
             component={AdminCustomerDetailsScreen}
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="AdminAssignTasks"
+            component={AdminAssignTasksScreen}
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="AdminAssignCustomer"
+            component={AdminAssignCustomerScreen}
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="AdminAssignConfirm"
+            component={AdminAssignConfirmScreen}
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="AdminAssignmentHistory"
+            component={AdminAssignmentHistoryScreen}
             options={{ headerShown: false }}
           />
 
