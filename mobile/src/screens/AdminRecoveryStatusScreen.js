@@ -6,15 +6,14 @@ import {
   StyleSheet,
   ScrollView,
   ActivityIndicator,
+  Linking,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import * as SecureStore from 'expo-secure-store';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { adminApiGet } from '../api';
-import { API_URL } from '../config';
 import { formatRs, formatShortDate } from '../utils/recoveryForm';
-import { downloadAndShareRecoveryPdf } from '../utils/pdfDownload';
 
 function formatDateValue(val) {
   if (!val) return '-';
@@ -62,6 +61,7 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [formDownloading, setFormDownloading] = useState(false);
+  const [formDownloadStatus, setFormDownloadStatus] = useState(null);
   const [formDownloadError, setFormDownloadError] = useState('');
 
   const loadStatus = useCallback(async () => {
@@ -105,28 +105,25 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
   const handleDownloadForm = async () => {
     if (formDownloading || !taskId) return;
     setFormDownloading(true);
+    setFormDownloadStatus(null);
     setFormDownloadError('');
     try {
-      const token = await SecureStore.getItemAsync('adminToken');
-      if (!token) {
+      const res = await adminApiGet(`/admin/recovery-tasks/${encodeURIComponent(taskId)}/form-link`);
+      const url = res?.url;
+      if (!url || typeof url !== 'string') {
+        throw new Error('Missing download link');
+      }
+      await Linking.openURL(url);
+      setFormDownloadStatus('success');
+    } catch (e) {
+      if (e && (e.status === 401 || e.status === 403)) {
+        await SecureStore.deleteItemAsync('adminToken');
         await SecureStore.deleteItemAsync('adminData');
         navigation.reset({ index: 0, routes: [{ name: 'Entry' }] });
         return;
       }
-
-      const url = `${API_URL}/admin/recovery-tasks/${encodeURIComponent(taskId)}/form-pdf`;
-      await downloadAndShareRecoveryPdf({
-        url,
-        sessionId: taskId,
-        headers: { Authorization: `Bearer ${token}` },
-        onAuthError: async () => {
-          await SecureStore.deleteItemAsync('adminToken');
-          await SecureStore.deleteItemAsync('adminData');
-          navigation.reset({ index: 0, routes: [{ name: 'Entry' }] });
-        },
-      });
-    } catch (e) {
       console.warn('[AdminRecoveryStatus] PDF download failed:', e);
+      setFormDownloadStatus('error');
       const reason = e?.message ? `: ${e.message}` : '. Please try again.';
       setFormDownloadError(`Could not download the recovery form${reason}`);
     } finally {
@@ -289,7 +286,11 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
                       </>
                     )}
                   </TouchableOpacity>
-                  {formDownloadError ? (
+                  {formDownloadStatus === 'success' ? (
+                    <Text style={styles.downloadSuccessText}>
+                      Download started. Check your notifications or Downloads.
+                    </Text>
+                  ) : formDownloadStatus === 'error' || formDownloadError ? (
                     <Text style={styles.downloadErrorText}>{formDownloadError}</Text>
                   ) : null}
                 </View>
@@ -434,6 +435,13 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '700',
+  },
+  downloadSuccessText: {
+    marginTop: 8,
+    fontSize: 12,
+    color: '#15803D',
+    textAlign: 'center',
+    fontWeight: '600',
   },
   downloadErrorText: {
     marginTop: 8,

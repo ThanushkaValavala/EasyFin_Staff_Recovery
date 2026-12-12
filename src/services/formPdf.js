@@ -214,15 +214,86 @@ function wrapTextToLines(doc, text, maxWidth) {
   return lines;
 }
 
+const { getVisitStats } = require('./customerVisitStats');
+
+/**
+ * Resolve timesAssigned and timesMet for a RecoverySession without writing to DB.
+ * Uses saved recoveryForm values when present; otherwise derives them as the app does.
+ */
+async function resolveVisitCountsForPdf(session, models) {
+  const rf = session?.recoveryForm || {};
+  const hasSavedAssigned = rf.timesAssigned !== undefined && rf.timesAssigned !== null;
+  const hasSavedMet = rf.timesMet !== undefined && rf.timesMet !== null;
+
+  if (hasSavedAssigned && hasSavedMet) {
+    return {
+      timesAssigned: rf.timesAssigned,
+      timesMet: rf.timesMet,
+    };
+  }
+
+  let derivedAssigned = null;
+  let derivedMet = null;
+
+  if (models) {
+    const { AdminTaskAssignment } = models;
+    let loanRef = session?.adminLoanRef || null;
+
+    if (!loanRef && session?.adminAssignmentId && AdminTaskAssignment) {
+      const asg = await AdminTaskAssignment.findById(session.adminAssignmentId)
+        .select('loanRef')
+        .lean();
+      if (asg && asg.loanRef) {
+        loanRef = asg.loanRef;
+      }
+    }
+
+    if (loanRef && AdminTaskAssignment) {
+      const assignments = await AdminTaskAssignment.find({ loanRef })
+        .select('metSessionIds')
+        .lean();
+      derivedAssigned = assignments.length;
+      derivedMet = assignments.reduce(
+        (sum, a) => sum + (Array.isArray(a.metSessionIds) ? a.metSessionIds.length : 0),
+        0
+      );
+    } else {
+      const customerId = session?.customerRefId || session?.customerId;
+      if (customerId) {
+        const stats = await getVisitStats(models, customerId);
+        derivedAssigned = stats.timesAssigned;
+        derivedMet = stats.timesMet;
+      }
+    }
+  }
+
+  return {
+    timesAssigned: hasSavedAssigned ? rf.timesAssigned : derivedAssigned,
+    timesMet: hasSavedMet ? rf.timesMet : derivedMet,
+  };
+}
+
 /**
  * Builds an A4 portrait PDF Buffer for a submitted recovery form.
  */
-async function buildFormPdf(session, agent, branchName) {
+async function buildFormPdf(session, agent, branchName, options = {}) {
   if (!session || !session.recoveryForm || typeof session.recoveryForm !== 'object' || Object.keys(session.recoveryForm).length === 0) {
     throw new Error('Recovery form data is missing for this session.');
   }
 
   const rf = session.recoveryForm;
+  const resolvedTimesAssigned =
+    rf.timesAssigned !== undefined && rf.timesAssigned !== null
+      ? rf.timesAssigned
+      : options && options.timesAssigned !== undefined && options.timesAssigned !== null
+      ? options.timesAssigned
+      : null;
+  const resolvedTimesMet =
+    rf.timesMet !== undefined && rf.timesMet !== null
+      ? rf.timesMet
+      : options && options.timesMet !== undefined && options.timesMet !== null
+      ? options.timesMet
+      : null;
   const meta = getFormMeta(session);
   const recoveryDate = getISTParts(session.endTime || session.startTime || rf.submittedAt).dateText;
   const branchText = sanitizeHelvetica(branchName || agent?.assignedArea || '').trim() || '-';
@@ -360,6 +431,8 @@ async function buildFormPdf(session, agent, branchName) {
 
     // ── Responses bordered table ─────────────────────────────────────────────
     const responseRows = [
+      ['Number of times assigned', resolvedTimesAssigned != null ? String(resolvedTimesAssigned) : '-'],
+      ['Number of times customer met', resolvedTimesMet != null ? String(resolvedTimesMet) : '-'],
       ['1. Number of visits for the customer', rf.visitsCount != null ? String(rf.visitsCount) : '0'],
       ['1a. Number of visits when the customer was met', rf.visitsMetCount != null ? String(rf.visitsMetCount) : '0'],
       ['2. Amount collected', formatRs(rf.amountCollected)],
@@ -521,6 +594,7 @@ async function buildFormPdf(session, agent, branchName) {
 
 module.exports = {
   buildFormPdf,
+  resolveVisitCountsForPdf,
   getFormMeta,
   sanitizeHelvetica,
 };

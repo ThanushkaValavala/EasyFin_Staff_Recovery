@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, RefreshControl, Alert, TextInput, Modal, Image, Platform,
+  ActivityIndicator, RefreshControl, Alert, TextInput, Modal, Image, Platform, Linking,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
@@ -14,7 +14,6 @@ import { cacheHistory, getCachedHistory, getPendingSessions, syncPendingSessions
 import { VOICE_NOTES_ENABLED } from '../config/features';
 import { buildUpcomingVisitReminder, formatRs, formatShortDate } from '../utils/recoveryForm';
 import { useKeyboardInset, scrollInputIntoView } from '../utils/keyboardInset';
-import { downloadAndShareRecoveryPdf } from '../utils/pdfDownload';
 
 let activeProfileVoiceCard = null; // { sessionId, stop() }
 
@@ -488,10 +487,7 @@ function SessionCard({ session }) {
       if (!url || typeof url !== 'string') {
         throw new Error('Missing download link');
       }
-      await downloadAndShareRecoveryPdf({
-        url,
-        sessionId: session.sessionId,
-      });
+      await Linking.openURL(url);
       setFormDownloadStatus('success');
     } catch (err) {
       console.warn('[ProfileScreen] PDF download failed:', err);
@@ -880,7 +876,7 @@ function SessionCard({ session }) {
                 </TouchableOpacity>
                 {formDownloadStatus === 'success' ? (
                   <Text style={styles.recoveryFormDownloadSuccess}>
-                    Recovery form opened.
+                    Download started. Check your notifications or Downloads.
                   </Text>
                 ) : formDownloadStatus === 'error' ? (
                   <Text style={styles.recoveryFormDownloadError}>

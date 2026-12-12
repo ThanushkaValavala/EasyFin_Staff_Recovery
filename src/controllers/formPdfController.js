@@ -1,14 +1,18 @@
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const branchDb = require('../config/branchDb');
-const { buildFormPdf, getFormMeta } = require('../services/formPdf');
+const { buildFormPdf, resolveVisitCountsForPdf } = require('../services/formPdf');
 
 const DEFAULT_PUBLIC_BASE_URL = 'https://easyfin-staff-recovery.onrender.com';
+
+const FORM_DOWNLOAD_TTL_SECONDS = 300;
 
 function getPublicBaseUrl() {
   const raw = process.env.PUBLIC_BASE_URL || process.env.RENDER_EXTERNAL_URL || DEFAULT_PUBLIC_BASE_URL;
   return String(raw).trim().replace(/\/+$/, '');
 }
+exports.getPublicBaseUrl = getPublicBaseUrl;
+exports.FORM_DOWNLOAD_TTL_SECONDS = FORM_DOWNLOAD_TTL_SECONDS;
 
 function hasSubmittedForm(session) {
   return Boolean(
@@ -38,10 +42,14 @@ exports.createDownloadLink = async (req, res) => {
       });
     }
     const staffId = agentId.toString();
+    const idCandidates = [staffId];
+    if (mongoose.Types.ObjectId.isValid(staffId)) {
+      idCandidates.push(new mongoose.Types.ObjectId(staffId));
+    }
 
     const session = await RecoverySession.findOne({
       sessionId: req.params.sessionId,
-      $or: [{ agentId }, { staffId }]
+      $or: [{ agentId: { $in: idCandidates } }, { staffId: { $in: idCandidates } }]
     }).lean();
 
     if (!hasSubmittedForm(session)) {
@@ -67,7 +75,7 @@ exports.createDownloadLink = async (req, res) => {
         branch: req.branch
       },
       secret,
-      { expiresIn: 90 }
+      { expiresIn: FORM_DOWNLOAD_TTL_SECONDS }
     );
 
     const url = `${getPublicBaseUrl()}/api/v1/forms/download?token=${encodeURIComponent(token)}`;
@@ -110,12 +118,14 @@ exports.downloadFormPdf = async (req, res) => {
       });
     }
 
+    const isAdminToken = decoded && decoded.admin === true;
+
     if (
       !decoded ||
       decoded.purpose !== 'form-download' ||
       !decoded.sessionId ||
-      !decoded.agentId ||
-      !decoded.branch
+      !decoded.branch ||
+      (!isAdminToken && !decoded.agentId)
     ) {
       return res.status(401).json({
         success: false,
@@ -140,17 +150,25 @@ exports.downloadFormPdf = async (req, res) => {
     }
 
     const { RecoverySession, Staff } = models;
-    const agentId = decoded.agentId;
-    const staffId = String(agentId);
-    const idCandidates = [staffId];
-    if (mongoose.Types.ObjectId.isValid(staffId)) {
-      idCandidates.push(new mongoose.Types.ObjectId(staffId));
-    }
+    let session = null;
 
-    const session = await RecoverySession.findOne({
-      sessionId: decoded.sessionId,
-      $or: [{ agentId: { $in: idCandidates } }, { staffId: { $in: idCandidates } }]
-    }).lean();
+    if (isAdminToken) {
+      session = await RecoverySession.findOne({
+        sessionId: decoded.sessionId,
+      }).lean();
+    } else {
+      const agentId = decoded.agentId;
+      const staffId = String(agentId);
+      const idCandidates = [staffId];
+      if (mongoose.Types.ObjectId.isValid(staffId)) {
+        idCandidates.push(new mongoose.Types.ObjectId(staffId));
+      }
+
+      session = await RecoverySession.findOne({
+        sessionId: decoded.sessionId,
+        $or: [{ agentId: { $in: idCandidates } }, { staffId: { $in: idCandidates } }]
+      }).lean();
+    }
 
     if (!hasSubmittedForm(session)) {
       return res.status(404).json({
@@ -160,8 +178,11 @@ exports.downloadFormPdf = async (req, res) => {
     }
 
     let agent = null;
-    if (Staff) {
-      const q = Staff.findById(agentId);
+    const lookupAgentId = isAdminToken
+      ? (session.agentId || session.staffId)
+      : decoded.agentId;
+    if (Staff && lookupAgentId) {
+      const q = Staff.findById(lookupAgentId);
       if (q && typeof q.select === 'function') {
         agent = await q.select('-password').lean();
       } else {
@@ -169,11 +190,11 @@ exports.downloadFormPdf = async (req, res) => {
       }
     }
 
-    const pdfBuffer = await buildFormPdf(session, agent, branch);
+    const visitCounts = await resolveVisitCountsForPdf(session, models);
+    const pdfBuffer = await buildFormPdf(session, agent, branch, visitCounts);
     const rawSessionId = String(session.sessionId || session._id || '');
     const safeSessionId = rawSessionId.replace(/[^A-Za-z0-9_-]/g, '') || 'session';
-    const { dateStamp, last4 } = getFormMeta(session);
-    const filename = `EasyFin-Recovery-Form-${dateStamp}-${last4}.pdf`;
+    const filename = `EasyFin_Recovery_Form_${safeSessionId}.pdf`;
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

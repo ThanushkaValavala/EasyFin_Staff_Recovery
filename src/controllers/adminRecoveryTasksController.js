@@ -1,5 +1,7 @@
+const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
-const { buildFormPdf } = require('../services/formPdf');
+const { buildFormPdf, resolveVisitCountsForPdf } = require('../services/formPdf');
+const { getPublicBaseUrl, FORM_DOWNLOAD_TTL_SECONDS } = require('./formPdfController');
 
 /**
  * GET /api/v1/admin/recovery-tasks
@@ -257,6 +259,97 @@ exports.getRecoveryTaskStatus = async (req, res) => {
 };
 
 /**
+ * GET /api/v1/admin/recovery-tasks/:id/form-link
+ * Creates a short-lived (5-minute) admin-marked download link for the latest
+ * COMPLETED Met session with a saved form of the latest assignment.
+ */
+exports.createRecoveryTaskFormLink = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!id || !/^[0-9a-fA-F]{24}$/.test(id) || !mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid recovery task ID.',
+      });
+    }
+
+    const { AdminCustomerLoan, AdminTaskAssignment, RecoverySession } = req.models || {};
+    if (!AdminCustomerLoan || !AdminTaskAssignment || !RecoverySession) {
+      return res.status(503).json({
+        success: false,
+        message: 'Database service unavailable for this branch.',
+      });
+    }
+
+    const loan = await AdminCustomerLoan.findById(id).select('_id').lean();
+    if (!loan) {
+      return res.status(404).json({
+        success: false,
+        message: 'Recovery task not found.',
+      });
+    }
+
+    const latestAssignment = await AdminTaskAssignment.findOne({ loanRef: loan._id })
+      .sort({ createdAt: -1, _id: -1 })
+      .lean();
+
+    if (!latestAssignment) {
+      return res.status(404).json({
+        success: false,
+        message: 'Submitted recovery form not found.',
+      });
+    }
+
+    const latestCompletedSession = await RecoverySession.findOne({
+      adminAssignmentId: latestAssignment._id,
+      status: 'COMPLETED',
+    })
+      .sort({ endTime: -1, updatedAt: -1, createdAt: -1 })
+      .lean();
+
+    if (
+      !latestCompletedSession ||
+      latestCompletedSession.customerMet !== true ||
+      !hasSubmittedForm(latestCompletedSession)
+    ) {
+      return res.status(404).json({
+        success: false,
+        message: 'Submitted recovery form not found.',
+      });
+    }
+
+    const secret = process.env.JWT_SECRET;
+    if (!secret) {
+      return res.status(500).json({
+        success: false,
+        message: 'Server configuration error.',
+      });
+    }
+
+    const token = jwt.sign(
+      {
+        purpose: 'form-download',
+        sessionId: latestCompletedSession.sessionId,
+        branch: req.branch,
+        admin: true,
+      },
+      secret,
+      { expiresIn: FORM_DOWNLOAD_TTL_SECONDS }
+    );
+
+    const url = `${getPublicBaseUrl()}/api/v1/forms/download?token=${encodeURIComponent(token)}`;
+    return res.status(200).json({ success: true, url });
+  } catch (err) {
+    console.error('[adminRecoveryTasks] createRecoveryTaskFormLink error:', err.message);
+    return res.status(500).json({
+      success: false,
+      message: 'Could not generate download link.',
+    });
+  }
+};
+
+/**
  * GET /api/v1/admin/recovery-tasks/:id/form-pdf
  * Generates and streams the recovery form PDF for the latest COMPLETED Met session
  * linked to the latest assignment of the given loan in the token's branch.
@@ -328,7 +421,8 @@ exports.downloadRecoveryTaskFormPdf = async (req, res) => {
       }
     }
 
-    const pdfBuffer = await buildFormPdf(latestCompletedSession, agent, req.branch);
+    const visitCounts = await resolveVisitCountsForPdf(latestCompletedSession, req.models);
+    const pdfBuffer = await buildFormPdf(latestCompletedSession, agent, req.branch, visitCounts);
     const rawSessionId = String(latestCompletedSession.sessionId || latestCompletedSession._id || id);
     const safeSessionId = rawSessionId.replace(/[^A-Za-z0-9_-]/g, '') || id;
     const filename = `EasyFin_Recovery_Form_${safeSessionId}.pdf`;

@@ -6,7 +6,7 @@ const jwt = require('jsonwebtoken');
 const request = require('supertest');
 
 const { app } = require('../src/server');
-const { buildFormPdf } = require('../src/services/formPdf');
+const { buildFormPdf, resolveVisitCountsForPdf } = require('../src/services/formPdf');
 const {
   connectBranchDbs,
   closeBranchDbs,
@@ -264,7 +264,7 @@ describe('Staff & Admin Recovery Form PDF Downloads', { timeout: 60000 }, () => 
     await closeBranchDbs();
   });
 
-  it('Staff link + download returns 200 application/pdf starting %PDF, sensible size, X-Session-Id, and rejects wrong session/agent/branch', async () => {
+  it('Staff link + download returns 200 application/pdf starting %PDF, EasyFin_Recovery_Form_<sessionId>.pdf filename, 5-min TTL, and rejects wrong session/agent/branch/expired/tampered', async () => {
     const linkRes = await request(app)
       .get(`/api/v1/forms/sessions/${encodeURIComponent(sessMetId)}/link`)
       .set('Authorization', `Bearer ${agentAToken}`);
@@ -274,6 +274,11 @@ describe('Staff & Admin Recovery Form PDF Downloads', { timeout: 60000 }, () => 
     assert.ok(typeof linkRes.body.url === 'string' && linkRes.body.url.includes('/api/v1/forms/download?token='));
 
     const parsedUrl = new URL(linkRes.body.url);
+    const issuedToken = parsedUrl.searchParams.get('token');
+    const decodedToken = jwt.verify(issuedToken, process.env.JWT_SECRET);
+    assert.equal(decodedToken.purpose, 'form-download');
+    assert.equal(decodedToken.exp - decodedToken.iat, 300, 'Staff download token should live 5 minutes (300s)');
+
     const pdfRes = await request(app)
       .get(`${parsedUrl.pathname}${parsedUrl.search}`)
       .buffer(true)
@@ -282,10 +287,55 @@ describe('Staff & Admin Recovery Form PDF Downloads', { timeout: 60000 }, () => 
     assert.equal(pdfRes.status, 200);
     assert.match(pdfRes.headers['content-type'] || '', /^application\/pdf/);
     assert.equal(pdfRes.headers['x-session-id'], sessMetId);
-    assert.match(pdfRes.headers['content-disposition'] || '', /attachment; filename="EasyFin-Recovery-Form-.*\.pdf"/);
+    assert.match(
+      pdfRes.headers['content-disposition'] || '',
+      new RegExp(`attachment; filename="EasyFin_Recovery_Form_${sessMetId}\\.pdf"`)
+    );
     assert.ok(Buffer.isBuffer(pdfRes.body));
     assert.ok(pdfRes.body.length > 1000, `Expected sensible PDF size, got ${pdfRes.body.length}`);
     assert.equal(pdfRes.body.slice(0, 4).toString('ascii'), '%PDF');
+
+    // Simulated 2-minute-old 5-minute token still works
+    const nowSec = Math.floor(Date.now() / 1000);
+    const agedToken = jwt.sign(
+      {
+        purpose: 'form-download',
+        sessionId: sessMetId,
+        agentId: b1AgentA._id.toString(),
+        branch: 'Branch 1',
+        iat: nowSec - 120,
+        exp: nowSec + 180,
+      },
+      process.env.JWT_SECRET
+    );
+    const agedRes = await request(app)
+      .get(`/api/v1/forms/download?token=${encodeURIComponent(agedToken)}`)
+      .buffer(true)
+      .parse(binaryParser);
+    assert.equal(agedRes.status, 200);
+    assert.equal(agedRes.body.slice(0, 4).toString('ascii'), '%PDF');
+
+    // Expired token -> 401
+    const expiredToken = jwt.sign(
+      {
+        purpose: 'form-download',
+        sessionId: sessMetId,
+        agentId: b1AgentA._id.toString(),
+        branch: 'Branch 1',
+        iat: nowSec - 400,
+        exp: nowSec - 10,
+      },
+      process.env.JWT_SECRET
+    );
+    const expiredRes = await request(app)
+      .get(`/api/v1/forms/download?token=${encodeURIComponent(expiredToken)}`);
+    assert.equal(expiredRes.status, 401);
+
+    // Tampered token -> 401
+    const tamperedToken = `${issuedToken.slice(0, -2)}xx`;
+    const tamperedRes = await request(app)
+      .get(`/api/v1/forms/download?token=${encodeURIComponent(tamperedToken)}`);
+    assert.equal(tamperedRes.status, 401);
 
     const otherAgentRes = await request(app)
       .get(`/api/v1/forms/sessions/${encodeURIComponent(sessMetId)}/link`)
@@ -305,6 +355,79 @@ describe('Staff & Admin Recovery Form PDF Downloads', { timeout: 60000 }, () => 
     const badDownloadTokenRes = await request(app)
       .get('/api/v1/forms/download?token=invalid.jwt.token');
     assert.equal(badDownloadTokenRes.status, 401);
+  });
+
+  it('Admin form-link creates a 5-min admin-marked token that downloads the latest Met session PDF and enforces auth/branch isolation', async () => {
+    const linkRes = await request(app)
+      .get(`/api/v1/admin/recovery-tasks/${loanMet._id}/form-link`)
+      .set('Authorization', `Bearer ${b1AdminToken}`);
+
+    assert.equal(linkRes.status, 200);
+    assert.equal(linkRes.body.success, true);
+    assert.ok(typeof linkRes.body.url === 'string' && linkRes.body.url.includes('/api/v1/forms/download?token='));
+
+    const parsedUrl = new URL(linkRes.body.url);
+    const adminDownloadToken = parsedUrl.searchParams.get('token');
+    const decoded = jwt.verify(adminDownloadToken, process.env.JWT_SECRET);
+    assert.equal(decoded.purpose, 'form-download');
+    assert.equal(decoded.sessionId, sessMetId);
+    assert.equal(decoded.branch, 'Branch 1');
+    assert.equal(decoded.admin, true);
+    assert.equal(decoded.exp - decoded.iat, 300, 'Admin download token should live 5 minutes (300s)');
+
+    const pdfRes = await request(app)
+      .get(`${parsedUrl.pathname}${parsedUrl.search}`)
+      .buffer(true)
+      .parse(binaryParser);
+
+    assert.equal(pdfRes.status, 200);
+    assert.match(pdfRes.headers['content-type'] || '', /^application\/pdf/);
+    assert.equal(pdfRes.headers['x-session-id'], sessMetId);
+    assert.match(
+      pdfRes.headers['content-disposition'] || '',
+      new RegExp(`attachment; filename="EasyFin_Recovery_Form_${sessMetId}\\.pdf"`)
+    );
+    assert.ok(Buffer.isBuffer(pdfRes.body));
+    assert.equal(pdfRes.body.slice(0, 4).toString('ascii'), '%PDF');
+
+    const notMetRes = await request(app)
+      .get(`/api/v1/admin/recovery-tasks/${loanNotMet._id}/form-link`)
+      .set('Authorization', `Bearer ${b1AdminToken}`);
+    assert.equal(notMetRes.status, 404);
+
+    const crossBranchRes = await request(app)
+      .get(`/api/v1/admin/recovery-tasks/${b2Loan._id}/form-link`)
+      .set('Authorization', `Bearer ${b1AdminToken}`);
+    assert.equal(crossBranchRes.status, 404);
+
+    const staffRes = await request(app)
+      .get(`/api/v1/admin/recovery-tasks/${loanMet._id}/form-link`)
+      .set('Authorization', `Bearer ${agentAToken}`);
+    assert.equal(staffRes.status, 403);
+
+    const noTokenRes = await request(app)
+      .get(`/api/v1/admin/recovery-tasks/${loanMet._id}/form-link`);
+    assert.equal(noTokenRes.status, 401);
+
+    const badIdRes = await request(app)
+      .get('/api/v1/admin/recovery-tasks/invalid-id/form-link')
+      .set('Authorization', `Bearer ${b1AdminToken}`);
+    assert.equal(badIdRes.status, 400);
+
+    // Admin token scoped to Branch 2 must NOT download Branch 1 session
+    const wrongBranchAdminToken = jwt.sign(
+      {
+        purpose: 'form-download',
+        sessionId: sessMetId,
+        branch: 'Branch 2',
+        admin: true,
+      },
+      process.env.JWT_SECRET,
+      { expiresIn: 300 }
+    );
+    const wrongBranchDownloadRes = await request(app)
+      .get(`/api/v1/forms/download?token=${encodeURIComponent(wrongBranchAdminToken)}`);
+    assert.equal(wrongBranchDownloadRes.status, 404);
   });
 
   it('Admin form-pdf returns 200 for latest completed Met session with X-Session-Id & filename, and 404/403 for Not Met / other branch / staff', async () => {
@@ -341,16 +464,82 @@ describe('Staff & Admin Recovery Form PDF Downloads', { timeout: 60000 }, () => 
     assert.equal(staffRes.status, 403);
   });
 
-  it('buildFormPdf renders saved RecoverySession and recoveryForm values into the PDF', async () => {
+  it('buildFormPdf prints saved timesAssigned/timesMet, derives from AdminTaskAssignment when missing, and renders old-shape forms', async () => {
+    // 1. Saved timesAssigned = 3, timesMet = 1
     const plainSession = savedMetSession.toObject();
+    plainSession.recoveryForm = {
+      ...plainSession.recoveryForm,
+      timesAssigned: 3,
+      timesMet: 1,
+    };
     const buf = await buildFormPdf(plainSession, b1AgentA, 'Branch 1');
     assert.ok(Buffer.isBuffer(buf));
     assert.equal(buf.slice(0, 4).toString('ascii'), '%PDF');
 
     const streamText = decodePdfStreamText(buf);
+    assert.ok(streamText.includes('Number of times assigned'), 'PDF stream should include assigned label');
+    assert.ok(streamText.includes('Number of times customer met'), 'PDF stream should include met label');
     assert.ok(streamText.includes(loanMet.name), 'PDF stream should include customer name');
     assert.ok(streamText.includes('2,450'), 'PDF stream should include formatted amountCollected');
     assert.ok(streamText.includes('4,500'), 'PDF stream should include formatted promisedAmount');
     assert.ok(streamText.includes('Latest collected remarks 2450'), 'PDF stream should include visitRemarks');
+    assert.match(streamText, /Number of times assigned[\s\S]{0,40}\b3\b/);
+    assert.match(streamText, /Number of times customer met[\s\S]{0,40}\b1\b/);
+
+    // 2. Older form without timesAssigned/timesMet derived from AdminTaskAssignment
+    const mockModels = {
+      AdminTaskAssignment: {
+        find: () => ({
+          select: () => ({
+            lean: async () => [
+              { metSessionIds: ['S1', 'S2'] },
+              { metSessionIds: ['S3'] },
+              { metSessionIds: [] },
+            ],
+          }),
+        }),
+      },
+    };
+    const olderWithoutCounts = {
+      ...savedMetSession.toObject(),
+      recoveryForm: {
+        amountCollected: 1000,
+        nextVisitDate: '2026-12-24',
+        promisedAmount: 2000,
+        addressNotFound: false,
+        submittedAt: new Date('2026-12-11T10:30:00.000Z'),
+      },
+    };
+    const derived = await resolveVisitCountsForPdf(olderWithoutCounts, mockModels);
+    assert.deepEqual(derived, { timesAssigned: 3, timesMet: 3 });
+
+    const derivedBuf = await buildFormPdf(olderWithoutCounts, b1AgentA, 'Branch 1', derived);
+    assert.equal(derivedBuf.slice(0, 4).toString('ascii'), '%PDF');
+    const derivedText = decodePdfStreamText(derivedBuf);
+    assert.match(derivedText, /Number of times assigned[\s\S]{0,40}\b3\b/);
+    assert.match(derivedText, /Number of times customer met[\s\S]{0,40}\b3\b/);
+
+    // 3. Old-shape form with visitsCount / visitsMetCount still renders
+    const oldShape = {
+      sessionId: 'OLD-SHAPE-001',
+      customerName: 'Legacy Customer',
+      customerMet: true,
+      recoveryForm: {
+        visitsCount: 5,
+        visitsMetCount: 2,
+        amountCollected: 750,
+        nextVisitDate: '2026-12-30',
+        promisedAmount: 1500,
+        addressNotFound: true,
+        submittedAt: new Date('2026-12-01T08:00:00.000Z'),
+      },
+    };
+    const oldBuf = await buildFormPdf(oldShape, b1AgentA, 'Branch 1');
+    assert.ok(Buffer.isBuffer(oldBuf));
+    assert.equal(oldBuf.slice(0, 4).toString('ascii'), '%PDF');
+    const oldText = decodePdfStreamText(oldBuf);
+    assert.ok(oldText.includes('1. Number of visits for the customer'));
+    assert.ok(oldText.includes('1a. Number of visits when the customer was met'));
+    assert.ok(oldText.includes('Legacy Customer'));
   });
 });
