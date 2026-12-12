@@ -142,32 +142,6 @@ export default function DashboardScreen({ navigation }) {
       </TouchableOpacity>
 
       {/* ═════════════════════════════════════════════════════════════════════ */}
-      {/* CARD 2: START RECOVERY (CLICKABLE → GOES DIRECTLY TO TRANSPORT SELECTION) */}
-      {/* ═════════════════════════════════════════════════════════════════════ */}
-      <TouchableOpacity
-        style={[styles.card, styles.cardStart]}
-        onPress={() => navigation.navigate('StartRecovery')}
-        activeOpacity={0.88}
-      >
-        <View style={styles.cardHeader}>
-          <View style={styles.cardTitleRow}>
-            <View style={[styles.iconBg, { backgroundColor: '#ECFDF5' }]}>
-              <Ionicons name="navigate" size={26} color="#059669" />
-            </View>
-            <View style={{ marginLeft: 14, flex: 1, minWidth: 0 }}>
-              <Text style={styles.cardTitle}>Start Recovery</Text>
-              <Text style={styles.cardSub}>Select transport, record speedometer & track route</Text>
-            </View>
-          </View>
-          <View style={{ flexShrink: 0 }}>
-            <View style={styles.actionIconBg}>
-              <Ionicons name="arrow-forward" size={20} color="#059669" />
-            </View>
-          </View>
-        </View>
-      </TouchableOpacity>
-
-      {/* ═════════════════════════════════════════════════════════════════════ */}
       {/* CARD 3: PROFILE (CLICKABLE - REPLACES OLD HISTORY CARD)               */}
       {/* ═════════════════════════════════════════════════════════════════════ */}
       <TouchableOpacity
