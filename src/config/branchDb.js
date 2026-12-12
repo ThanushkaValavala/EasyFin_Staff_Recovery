@@ -14,6 +14,7 @@ const RecoveryReport = require('../models/RecoveryReport');
 const CompletedTask = require('../models/CompletedTask');
 const TaskAuditLog = require('../models/TaskAuditLog');
 const Admin = require('../models/Admin');
+const AdminCustomerLoan = require('../models/AdminCustomerLoan');
 
 let connBranch1 = null;
 let connBranch2 = null;
@@ -39,6 +40,7 @@ function registerBranchModels(conn) {
   const completedTaskModel = conn.models.CompletedTask || conn.model('CompletedTask', CompletedTask.schema);
   const taskAuditLogModel = conn.models.TaskAuditLog || conn.model('TaskAuditLog', TaskAuditLog.schema);
   const adminModel = conn.models.Admin || conn.model('Admin', Admin.schema);
+  const adminCustomerLoanModel = conn.models.AdminCustomerLoan || conn.model('AdminCustomerLoan', AdminCustomerLoan.schema);
 
   return {
     Staff: staffModel,
@@ -55,6 +57,7 @@ function registerBranchModels(conn) {
     CompletedTask: completedTaskModel,
     TaskAuditLog: taskAuditLogModel,
     Admin: adminModel,
+    AdminCustomerLoan: adminCustomerLoanModel,
   };
 }
 
