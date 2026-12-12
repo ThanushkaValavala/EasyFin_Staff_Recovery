@@ -10,6 +10,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { apiUploadFile, apiPost, apiGet } from '../api';
 import { getAccurateLocation } from '../utils/geo';
 import { checkHasNumbers } from '../utils/speedometerCheck';
+import { SPEEDOMETER_PHOTOS_ENABLED } from '../config/features';
 
 function generateDeviceSessionId() {
   const ts = Date.now().toString(36);
@@ -78,12 +79,15 @@ export default function StartRecoveryScreen({ route, navigation }) {
   const [error, setError] = useState('');
 
   // ── Planned Location ──────────────────────────────────────────────────────
+  const isAssignedCustomer = Boolean(route?.params?.customer);
   const initialPlannedLoc = route?.params?.plannedLocation || (route?.params?.customer ? {
     name: route.params.customer.fullAddress || route.params.customer.location || 'Customer Address',
     latitude: route.params.customer.latitude || 0,
     longitude: route.params.customer.longitude || 0
   } : null);
-  const initialPersonCount = route?.params?.plannedPersonCount ? String(route.params.plannedPersonCount) : (route?.params?.customer ? '1' : '');
+  const initialPersonCount = isAssignedCustomer
+    ? '1'
+    : (route?.params?.plannedPersonCount ? String(route.params.plannedPersonCount) : '');
   const initialNames = route?.params?.plannedNames || (route?.params?.customer?.customerName ? [route.params.customer.customerName] : (route?.params?.customer?.name ? [route.params.customer.name] : []));
 
   const [locationQuery, setLocationQuery] = useState(initialPlannedLoc?.name || '');
@@ -102,24 +106,19 @@ export default function StartRecoveryScreen({ route, navigation }) {
 
   const selectedMode = TRANSPORT_MODES.find((m) => m.key === transportMode);
   const needsVehicle = selectedMode?.requiresVehicle || false;
-  const needsPhoto = selectedMode?.requiresPhoto || false;
+  const needsPhoto = SPEEDOMETER_PHOTOS_ENABLED && (selectedMode?.requiresPhoto || false);
 
   const personCount = parseInt(plannedPersonCount, 10);
   const validPersonCount = !isNaN(personCount) && personCount >= 1 && personCount <= 10;
+  const effectivePersonCount = isAssignedCustomer ? 1 : (validPersonCount ? personCount : 1);
 
   // ── Validation ────────────────────────────────────────────────────────────
   const canStart = (() => {
     if (!transportMode) return false;
     if (!plannedLocation) return false;
-    if (!validPersonCount) return false;
-    // All name boxes must be filled (trimmed non-empty)
-    if (plannedNames.length !== personCount) return false;
-    for (let i = 0; i < personCount; i++) {
-      if (!(plannedNames[i] || '').trim()) return false;
-    }
     if (!needsVehicle) return true;
     const vnClean = vehicleNumber.replace(/[\s-]/g, '').toUpperCase();
-    return vnClean.length >= 4 && !!photo;
+    return vnClean.length >= 4 && (!needsPhoto || !!photo);
   })();
 
   // ── Place search (debounced, 500 ms, min 3 chars) ─────────────────────────
@@ -279,16 +278,6 @@ export default function StartRecoveryScreen({ route, navigation }) {
       setError('Please select a location to visit from the suggestions.');
       return;
     }
-    if (!validPersonCount) {
-      setError('Please enter the number of persons to visit (1–10).');
-      return;
-    }
-    for (let i = 0; i < personCount; i++) {
-      if (!(plannedNames[i] || '').trim()) {
-        setError(`Please enter the name for Person ${i + 1}.`);
-        return;
-      }
-    }
     if (needsVehicle) {
       if (!vehicleNumber.trim()) {
         setError('Vehicle registration number is required.');
@@ -299,7 +288,7 @@ export default function StartRecoveryScreen({ route, navigation }) {
         setError('Enter a valid vehicle registration number (min. 4 characters).');
         return;
       }
-      if (!photo) {
+      if (needsPhoto && !photo) {
         setError('Starting speedometer photo is mandatory for ' + selectedMode.label + '.');
         return;
       }
@@ -310,7 +299,7 @@ export default function StartRecoveryScreen({ route, navigation }) {
     // ── Declared outside try so catch/offline-fallback can always access it ──
     let initialLocation = null;
 
-    const trimmedNames = plannedNames.slice(0, personCount).map((n) => n.trim());
+    const trimmedNames = plannedNames.map((n) => (n || '').trim()).filter(Boolean);
 
     try {
       // ── Step 1: Location permission ────────────────────────────────────────
@@ -363,7 +352,7 @@ export default function StartRecoveryScreen({ route, navigation }) {
       const adminLoanRef = route?.params?.adminLoanRef || route?.params?.customer?.adminLoanRef || '';
       const extraFields = {
         plannedLocation: JSON.stringify(plannedLocation),
-        plannedPersonCount: String(personCount),
+        plannedPersonCount: String(effectivePersonCount),
         plannedNames: JSON.stringify(trimmedNames),
         customerId: route?.params?.customerId || route?.params?.customer?.customerId || '',
         customerRefId: route?.params?.customer?.customerId || route?.params?.customerId || '',
@@ -374,14 +363,14 @@ export default function StartRecoveryScreen({ route, navigation }) {
 
       let data;
       if (!needsPhoto) {
-        // WALK / OTHER: plain JSON start
+        // WALK / OTHER (or when speedometer photos are disabled): plain JSON start
         data = await apiPost('/recovery/start-with-photo', {
           vehicleType: transportMode,
-          vehicleNumber: '',
+          vehicleNumber: needsVehicle ? vehicleNumber.trim().toUpperCase() : '',
           initialLocation,
           deviceSessionId,
           plannedLocation,
-          plannedPersonCount: personCount,
+          plannedPersonCount: effectivePersonCount,
           plannedNames: trimmedNames,
           customerId: route?.params?.customerId || route?.params?.customer?.customerId || '',
           customerRefId: route?.params?.customer?.customerId || route?.params?.customerId || '',
@@ -424,7 +413,7 @@ export default function StartRecoveryScreen({ route, navigation }) {
         startAccuracy: initialLocation.accuracy,
         startTime: new Date().toISOString(),
         plannedLocation,
-        plannedPersonCount: personCount,
+        plannedPersonCount: effectivePersonCount,
         plannedNames: trimmedNames,
         ...(adminAssignmentId ? { adminAssignmentId } : {}),
         ...(adminLoanRef ? { adminLoanRef } : {}),
@@ -437,7 +426,7 @@ export default function StartRecoveryScreen({ route, navigation }) {
         vehicleNumber: needsVehicle ? vehicleNumber.trim().toUpperCase() : '',
         startPhotoUri: photo || createdSession.startPhotoUri || null,
         plannedLocation,
-        plannedPersonCount: personCount,
+        plannedPersonCount: effectivePersonCount,
         plannedNames: trimmedNames,
         customer: route?.params?.customer,
         customerId: route?.params?.customerId || route?.params?.customer?.customerId,
@@ -463,7 +452,7 @@ export default function StartRecoveryScreen({ route, navigation }) {
                   vehicleNumber: e.data.session.vehicleNumber || '',
                   startPhotoUri: photo || null,
                   plannedLocation: e.data.session.plannedLocation || plannedLocation,
-                  plannedPersonCount: e.data.session.plannedPersonCount || personCount,
+                  plannedPersonCount: e.data.session.plannedPersonCount || effectivePersonCount,
                   plannedNames: e.data.session.plannedNames || trimmedNames,
                 });
               },
@@ -500,7 +489,7 @@ export default function StartRecoveryScreen({ route, navigation }) {
           startLocation: initialLocation,
           startPhotoUri: photo || null,
           plannedLocation,
-          plannedPersonCount: personCount,
+          plannedPersonCount: effectivePersonCount,
           plannedNames: trimmedNames,
           ...(route?.params?.adminAssignmentId ? { adminAssignmentId: route.params.adminAssignmentId } : {}),
           ...(route?.params?.adminLoanRef ? { adminLoanRef: route.params.adminLoanRef } : {}),
@@ -514,7 +503,7 @@ export default function StartRecoveryScreen({ route, navigation }) {
           vehicleNumber: needsVehicle ? vehicleNumber.trim().toUpperCase() : '',
           startPhotoUri: photo || null,
           plannedLocation,
-          plannedPersonCount: personCount,
+          plannedPersonCount: effectivePersonCount,
           plannedNames: trimmedNames,
         });
         return;
@@ -598,79 +587,80 @@ export default function StartRecoveryScreen({ route, navigation }) {
         </View>
 
         {/* ── STEP 2: LOCATION TO VISIT ────────────────────────────────── */}
-        <Text style={styles.sectionLabel}>2. Location you want to visit *</Text>
-        <View style={styles.inputWrapper}>
-          <Ionicons name="location-outline" size={20} color="#64748B" style={styles.inputIcon} />
-          <TextInput
-            style={styles.input}
-            placeholder="Search for a location..."
-            placeholderTextColor="#94A3B8"
-            autoCorrect={false}
-            value={locationQuery}
-            onChangeText={handleLocationQueryChange}
-          />
-          {locationLoading ? (
-            <ActivityIndicator size="small" color="#2563EB" style={{ marginLeft: 6 }} />
-          ) : null}
-          {plannedLocation ? (
-            <Ionicons name="checkmark-circle" size={20} color="#059669" style={{ marginLeft: 6 }} />
-          ) : null}
-        </View>
-        {locationError ? (
-          <Text style={styles.locationErrorText}>{locationError}</Text>
-        ) : null}
-        {locationSuggestions.length > 0 ? (
-          <View style={styles.suggestionsBox}>
-            {locationSuggestions.map((item, idx) => (
-              <TouchableOpacity
-                key={idx}
-                style={[
-                  styles.suggestionItem,
-                  idx < locationSuggestions.length - 1 && styles.suggestionItemBorder,
-                ]}
-                onPress={() => pickSuggestion(item)}
-                activeOpacity={0.7}
-              >
-                <Ionicons name="location-outline" size={14} color="#64748B" style={{ marginRight: 8 }} />
-                <Text style={styles.suggestionText} numberOfLines={2}>
-                  {item.name || item.displayName || ''}
-                </Text>
-              </TouchableOpacity>
-            ))}
+        <Text style={styles.sectionLabel}>2. Location to visit *</Text>
+        {isAssignedCustomer ? (
+          <View style={[styles.inputWrapper, styles.readOnlyBox]}>
+            <Ionicons name="location-outline" size={20} color="#64748B" style={styles.inputIcon} />
+            <Text style={styles.readOnlyText} numberOfLines={2}>
+              {locationQuery || initialPlannedLoc?.name || 'Customer Address'}
+            </Text>
           </View>
-        ) : null}
-
-        {/* ── STEP 3: NUMBER OF PERSONS ─────────────────────────────────── */}
-        <Text style={styles.sectionLabel}>3. Number of persons you want to visit *</Text>
-        <View style={styles.inputWrapper}>
-          <Ionicons name="people-outline" size={20} color="#64748B" style={styles.inputIcon} />
-          <TextInput
-            style={styles.input}
-            placeholder="Enter a number (1–10)"
-            placeholderTextColor="#94A3B8"
-            keyboardType="numeric"
-            maxLength={2}
-            value={plannedPersonCount}
-            onChangeText={handlePersonCountChange}
-          />
-        </View>
-
-        {/* ── PERSON NAME BOXES ─────────────────────────────────────────── */}
-        {validPersonCount
-          ? Array.from({ length: personCount }).map((_, i) => (
-            <View key={i} style={styles.inputWrapper}>
-              <Ionicons name="person-outline" size={20} color="#64748B" style={styles.inputIcon} />
+        ) : (
+          <>
+            <View style={styles.inputWrapper}>
+              <Ionicons name="location-outline" size={20} color="#64748B" style={styles.inputIcon} />
               <TextInput
                 style={styles.input}
-                placeholder={`Person ${i + 1} name`}
+                placeholder="Search for a location..."
                 placeholderTextColor="#94A3B8"
                 autoCorrect={false}
-                value={plannedNames[i] || ''}
-                onChangeText={(val) => setName(i, val)}
+                value={locationQuery}
+                onChangeText={handleLocationQueryChange}
               />
+              {locationLoading ? (
+                <ActivityIndicator size="small" color="#2563EB" style={{ marginLeft: 6 }} />
+              ) : null}
+              {plannedLocation ? (
+                <Ionicons name="checkmark-circle" size={20} color="#059669" style={{ marginLeft: 6 }} />
+              ) : null}
             </View>
-          ))
-          : null}
+            {locationError ? (
+              <Text style={styles.locationErrorText}>{locationError}</Text>
+            ) : null}
+            {locationSuggestions.length > 0 ? (
+              <View style={styles.suggestionsBox}>
+                {locationSuggestions.map((item, idx) => (
+                  <TouchableOpacity
+                    key={idx}
+                    style={[
+                      styles.suggestionItem,
+                      idx < locationSuggestions.length - 1 && styles.suggestionItemBorder,
+                    ]}
+                    onPress={() => pickSuggestion(item)}
+                    activeOpacity={0.7}
+                  >
+                    <Ionicons name="location-outline" size={14} color="#64748B" style={{ marginRight: 8 }} />
+                    <Text style={styles.suggestionText} numberOfLines={2}>
+                      {item.name || item.displayName || ''}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            ) : null}
+          </>
+        )}
+
+        {/* ── STEP 3: NUMBER OF PERSONS ─────────────────────────────────── */}
+        <Text style={styles.sectionLabel}>3. Number of persons to visit *</Text>
+        {isAssignedCustomer ? (
+          <View style={[styles.inputWrapper, styles.readOnlyBox]}>
+            <Ionicons name="people-outline" size={20} color="#64748B" style={styles.inputIcon} />
+            <Text style={styles.readOnlyText}>1</Text>
+          </View>
+        ) : (
+          <View style={styles.inputWrapper}>
+            <Ionicons name="people-outline" size={20} color="#64748B" style={styles.inputIcon} />
+            <TextInput
+              style={styles.input}
+              placeholder="Enter a number (1–10)"
+              placeholderTextColor="#94A3B8"
+              keyboardType="numeric"
+              maxLength={2}
+              value={plannedPersonCount}
+              onChangeText={handlePersonCountChange}
+            />
+          </View>
+        )}
 
         {/* ── STEP 4: VEHICLE NUMBER (BIKE/CAR only) ──────────────────── */}
         {needsVehicle ? (
@@ -690,54 +680,58 @@ export default function StartRecoveryScreen({ route, navigation }) {
               />
             </View>
 
-            <Text style={styles.sectionLabel}>5. Starting Speedometer Evidence</Text>
-            <Text style={styles.helperText}>
-              Camera only — capture the speedometer reading before you begin.
-            </Text>
+            {needsPhoto ? (
+              <>
+                <Text style={styles.sectionLabel}>5. Starting Speedometer Evidence</Text>
+                <Text style={styles.helperText}>
+                  Camera only — capture the speedometer reading before you begin.
+                </Text>
 
-            {checkingPhoto ? (
-              <View style={styles.checkingBox}>
-                <ActivityIndicator size="small" color="#2563EB" />
-                <Text style={styles.checkingText}>Checking photo...</Text>
-              </View>
-            ) : photo ? (
-              <View style={styles.previewBox}>
-                <Image source={{ uri: photo }} style={styles.previewImage} resizeMode="cover" />
-                {speedometerSkippedReason ? (
-                  <Text style={styles.speedometerSkippedText}>
-                    Number check could not run ({speedometerSkippedReason}). Photo accepted.
-                  </Text>
-                ) : null}
-                <TouchableOpacity style={styles.retakeBtn} onPress={takeSpeedometer}>
-                  <Ionicons name="camera-reverse-outline" size={16} color="#2563EB" style={{ marginRight: 6 }} />
-                  <Text style={styles.retakeBtnText}>Retake Photo</Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <View>
-                {speedometerCheckError ? (
-                  <View style={styles.speedometerErrorBox}>
-                    <Ionicons name="alert-circle-outline" size={18} color="#DC2626" style={{ marginRight: 8, marginTop: 1 }} />
-                    <Text style={styles.speedometerErrorText}>{speedometerCheckError}</Text>
+                {checkingPhoto ? (
+                  <View style={styles.checkingBox}>
+                    <ActivityIndicator size="small" color="#2563EB" />
+                    <Text style={styles.checkingText}>Checking photo...</Text>
                   </View>
-                ) : null}
-
-                {speedometerFailedTries >= 3 && lastSpeedometerPhoto ? (
-                  <TouchableOpacity style={styles.useAnywayBtn} onPress={useAnyway} activeOpacity={0.85}>
-                    <Ionicons name="checkmark-circle-outline" size={18} color="#15803D" style={{ marginRight: 6 }} />
-                    <Text style={styles.useAnywayBtnText}>Use this photo anyway</Text>
-                  </TouchableOpacity>
-                ) : null}
-
-                <TouchableOpacity style={styles.cameraBtn} onPress={takeSpeedometer} activeOpacity={0.85}>
-                  <View style={styles.cameraIconBg}>
-                    <Ionicons name="camera" size={32} color="#2563EB" />
+                ) : photo ? (
+                  <View style={styles.previewBox}>
+                    <Image source={{ uri: photo }} style={styles.previewImage} resizeMode="cover" />
+                    {speedometerSkippedReason ? (
+                      <Text style={styles.speedometerSkippedText}>
+                        Number check could not run ({speedometerSkippedReason}). Photo accepted.
+                      </Text>
+                    ) : null}
+                    <TouchableOpacity style={styles.retakeBtn} onPress={takeSpeedometer}>
+                      <Ionicons name="camera-reverse-outline" size={16} color="#2563EB" style={{ marginRight: 6 }} />
+                      <Text style={styles.retakeBtnText}>Retake Photo</Text>
+                    </TouchableOpacity>
                   </View>
-                  <Text style={styles.cameraBtnTitle}>Capture Speedometer Photo</Text>
-                  <Text style={styles.cameraBtnSub}>Camera only · Gallery upload not allowed</Text>
-                </TouchableOpacity>
-              </View>
-            )}
+                ) : (
+                  <View>
+                    {speedometerCheckError ? (
+                      <View style={styles.speedometerErrorBox}>
+                        <Ionicons name="alert-circle-outline" size={18} color="#DC2626" style={{ marginRight: 8, marginTop: 1 }} />
+                        <Text style={styles.speedometerErrorText}>{speedometerCheckError}</Text>
+                      </View>
+                    ) : null}
+
+                    {speedometerFailedTries >= 3 && lastSpeedometerPhoto ? (
+                      <TouchableOpacity style={styles.useAnywayBtn} onPress={useAnyway} activeOpacity={0.85}>
+                        <Ionicons name="checkmark-circle-outline" size={18} color="#15803D" style={{ marginRight: 6 }} />
+                        <Text style={styles.useAnywayBtnText}>Use this photo anyway</Text>
+                      </TouchableOpacity>
+                    ) : null}
+
+                    <TouchableOpacity style={styles.cameraBtn} onPress={takeSpeedometer} activeOpacity={0.85}>
+                      <View style={styles.cameraIconBg}>
+                        <Ionicons name="camera" size={32} color="#2563EB" />
+                      </View>
+                      <Text style={styles.cameraBtnTitle}>Capture Speedometer Photo</Text>
+                      <Text style={styles.cameraBtnSub}>Camera only · Gallery upload not allowed</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </>
+            ) : null}
           </>
         ) : null}
 
@@ -763,10 +757,10 @@ export default function StartRecoveryScreen({ route, navigation }) {
             <Text style={styles.validationHint}>
               {!plannedLocation
                 ? 'Pick a location suggestion to proceed'
-                : !validPersonCount
-                ? 'Enter the number of persons (1–10)'
                 : needsVehicle
-                ? 'Enter vehicle number and take starting speedometer photo to proceed'
+                ? (needsPhoto
+                  ? 'Enter vehicle number and take starting speedometer photo to proceed'
+                  : 'Enter vehicle registration number to proceed')
                 : 'Fill all required fields to proceed'}
             </Text>
           ) : null}
@@ -821,6 +815,8 @@ const styles = StyleSheet.create({
   },
   inputIcon: { marginRight: 10 },
   input: { flex: 1, fontSize: 15, fontWeight: '500', color: '#0F172A' },
+  readOnlyBox: { backgroundColor: '#F1F5F9', minHeight: 52, height: 'auto', paddingVertical: 12 },
+  readOnlyText: { flex: 1, fontSize: 15, fontWeight: '600', color: '#334155' },
 
   locationErrorText: { fontSize: 12, color: '#D97706', marginBottom: 8, fontWeight: '500' },
 

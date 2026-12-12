@@ -431,9 +431,14 @@ function SessionCard({ session }) {
   const startLocalUri = session.startPhotoUri;
   const endEvidenceId = session.endSpeedometerEvidenceId;
   const endLocalUri = session.endPhotoUri;
+  const proofEvidenceId =
+    session.proofEvidenceId ||
+    (Array.isArray(session.evidence) && session.evidence.find((e) => e.kind === 'PROOF_PHOTO')?.evidenceId);
+  const proofLocalUri = session.proofPhotoUri;
 
   const hasStart = !!(startEvidenceId || startLocalUri);
   const hasEnd = !!(endEvidenceId || endLocalUri);
+  const hasProof = !!(proofEvidenceId || proofLocalUri);
   const hasAnyPhoto = hasStart || hasEnd;
 
   const vehicleLabel = session.vehicleType
@@ -742,11 +747,31 @@ function SessionCard({ session }) {
           {session.notMetReason ? (
             <Text style={styles.customerNotMetDetail}>Reason: {session.notMetReason}</Text>
           ) : null}
+          {session.nextFollowUpDate ? (
+            <Text style={styles.customerNotMetDetail}>
+              Follow-up date: {formatShortDate(session.nextFollowUpDate) || session.nextFollowUpDate}
+            </Text>
+          ) : null}
         </View>
       ) : (
         /* customerMet is undefined — old recovery, show existing NLP badge */
         <NlpBadge category={nlpCategory} summary={nlpSummary} />
       )}
+
+      {/* Proof photo thumbnail under outcome */}
+      {hasProof ? (
+        <View style={styles.speedometerSection}>
+          <Text style={styles.speedometerSectionLabel}>Photo Proof</Text>
+          <View style={styles.speedometerThumbnailsRow}>
+            <SpeedometerThumbnail
+              label="Proof"
+              evidenceId={proofEvidenceId}
+              localUri={proofLocalUri}
+              onOpen={(src) => setModalImage({ source: src, title: 'Photo Proof' })}
+            />
+          </View>
+        </View>
+      ) : null}
 
       {/* Remarks block with visitRemarks under Met / Not met block */}
       {session.visitRemarks ? (
@@ -757,15 +782,44 @@ function SessionCard({ session }) {
       ) : null}
 
       {/* Recovery form block under Met / Not met block */}
-      {session.recoveryForm && typeof session.recoveryForm === 'object' && session.recoveryForm.visitsCount != null ? (
+      {session.recoveryForm &&
+      typeof session.recoveryForm === 'object' &&
+      (session.recoveryForm.visitsCount != null ||
+        session.recoveryForm.amountCollected != null ||
+        session.recoveryForm.nextVisitDate) ? (
         <View style={styles.recoveryFormBlock}>
           <Text style={styles.recoveryFormBlockTitle}>Recovery form</Text>
-          <View style={styles.recoveryFormRow}>
-            <Text style={styles.recoveryFormLabel}>Visits</Text>
-            <Text style={styles.recoveryFormValue}>
-              {session.recoveryForm.visitsCount} (met on {session.recoveryForm.visitsMetCount ?? 0})
-            </Text>
-          </View>
+          {session.recoveryForm.visitsCount != null ? (
+            <View style={styles.recoveryFormRow}>
+              <Text style={styles.recoveryFormLabel}>Visits</Text>
+              <Text style={styles.recoveryFormValue}>
+                {session.recoveryForm.visitsCount} (met on {session.recoveryForm.visitsMetCount ?? 0})
+              </Text>
+            </View>
+          ) : (
+            <>
+              <View style={styles.recoveryFormRow}>
+                <Text style={styles.recoveryFormLabel}>Times assigned</Text>
+                <Text style={styles.recoveryFormValue}>
+                  {session.timesAssigned != null
+                    ? session.timesAssigned
+                    : session.recoveryForm.timesAssigned != null
+                    ? session.recoveryForm.timesAssigned
+                    : '-'}
+                </Text>
+              </View>
+              <View style={styles.recoveryFormRow}>
+                <Text style={styles.recoveryFormLabel}>Times customer met</Text>
+                <Text style={styles.recoveryFormValue}>
+                  {session.timesMet != null
+                    ? session.timesMet
+                    : session.recoveryForm.timesMet != null
+                    ? session.recoveryForm.timesMet
+                    : '-'}
+                </Text>
+              </View>
+            </>
+          )}
           <View style={styles.recoveryFormRow}>
             <Text style={styles.recoveryFormLabel}>Amount collected</Text>
             <Text style={styles.recoveryFormValue}>

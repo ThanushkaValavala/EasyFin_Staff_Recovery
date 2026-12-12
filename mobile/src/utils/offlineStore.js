@@ -219,6 +219,9 @@ export async function savePendingSession(session) {
     if (nextSession.endPhotoUri && !isInSpeedometerDir(nextSession.endPhotoUri)) {
       nextSession.endPhotoUri = await persistPhoto(nextSession.endPhotoUri);
     }
+    if (nextSession.proofPhotoUri && !isInSpeedometerDir(nextSession.proofPhotoUri)) {
+      nextSession.proofPhotoUri = await persistPhoto(nextSession.proofPhotoUri);
+    }
     list.push(nextSession);
     await writePending(list);
     console.log(
@@ -339,6 +342,7 @@ export async function syncPendingSessions() {
                 base.customerMet = 'false';
                 const nmr = session.notMetReason || session.visitRemarks || '';
                 if (nmr) base.notMetReason = nmr;
+                if (session.nextFollowUpDate) base.nextFollowUpDate = session.nextFollowUpDate;
               }
               if (session.recoveryForm) {
                 base.recoveryForm = JSON.stringify(session.recoveryForm);
@@ -346,20 +350,23 @@ export async function syncPendingSessions() {
               return base;
             })();
 
-            if (session.voiceUri) {
-              // Include voice in the same multipart upload; never delete locally until confirmed
+            if (session.voiceUri || session.proofPhotoUri) {
+              // Include voice / proofPhoto in the same multipart upload; never delete locally until confirmed
               const onlineFilesMap = {
                 endPhoto: toFileUri(session.endPhotoUri),
-                voice: toFileUri(session.voiceUri),
+                ...(session.voiceUri ? { voice: toFileUri(session.voiceUri) } : {}),
+                ...(session.proofPhotoUri ? { proofPhoto: toFileUri(session.proofPhotoUri) } : {}),
               };
               await apiUploadFiles(
                 `/recovery/sessions/${session.sessionId}/finish`,
                 onlineFinishMeta,
                 onlineFilesMap
               );
-              try {
-                await copyRecordingToCache(session.sessionId, session.voiceUri);
-              } catch (_) {}
+              if (session.voiceUri) {
+                try {
+                  await copyRecordingToCache(session.sessionId, session.voiceUri);
+                } catch (_) {}
+              }
             } else {
               await apiUploadFile(
                 `/recovery/sessions/${session.sessionId}/finish`,
@@ -389,6 +396,7 @@ export async function syncPendingSessions() {
             console.log('[offlineStore] Confirmed sync for online session:', session.sessionId);
             removePhoto(session.startPhotoUri);
             removePhoto(session.endPhotoUri);
+            removePhoto(session.proofPhotoUri);
             synced++;
             continue;
           }
@@ -438,6 +446,7 @@ export async function syncPendingSessions() {
               base.customerMet = 'false';
               const nmr = session.notMetReason || session.visitRemarks || '';
               if (nmr) base.notMetReason = nmr;
+              if (session.nextFollowUpDate) base.nextFollowUpDate = session.nextFollowUpDate;
             }
             if (session.recoveryForm) {
               base.recoveryForm = JSON.stringify(session.recoveryForm);
@@ -457,6 +466,7 @@ export async function syncPendingSessions() {
               startPhoto: toFileUri(session.startPhotoUri),
               endPhoto: toFileUri(session.endPhotoUri),
               ...(session.voiceUri ? { voice: toFileUri(session.voiceUri) } : {}),
+              ...(session.proofPhotoUri ? { proofPhoto: toFileUri(session.proofPhotoUri) } : {}),
             }
           );
           if (session.voiceUri) {
@@ -476,15 +486,16 @@ export async function syncPendingSessions() {
           }
           removePhoto(session.startPhotoUri);
           removePhoto(session.endPhotoUri);
+          removePhoto(session.proofPhotoUri);
           synced++;
         } else {
-          // WALK or OTHER: sync — with voice if present, otherwise plain JSON
+          // WALK or OTHER: sync — multipart when voice or proofPhoto is present, otherwise plain JSON
           console.log(`[offlineStore] Syncing ${mode} session (no photo required):`, session.deviceSessionId);
-          if (session.voiceUri) {
-            // Never delete local voice file until server confirms; upload together with metadata
-            await apiUploadFiles('/recovery/sync', {
+          if (session.voiceUri || session.proofPhotoUri) {
+            // Never delete local voice/photo files until server confirms; upload together with metadata
+            const walkMultipartFields = {
               ...(() => {
-                const { voiceUri: _v, startPhotoUri: _sp, endPhotoUri: _ep, recoveryForm: _rf, ...rest } = session;
+                const { voiceUri: _v, startPhotoUri: _sp, endPhotoUri: _ep, proofPhotoUri: _pp, recoveryForm: _rf, ...rest } = session;
                 return rest;
               })(),
               vehicleType: mode,
@@ -499,16 +510,24 @@ export async function syncPendingSessions() {
               customerNames: JSON.stringify(session.customerNames || []),
               metAt: session.metAt || '',
               notMetReason: session.notMetReason || (session.customerMet === false ? (session.visitRemarks || '') : ''),
-              voiceDurationSeconds: String(session.voiceDurationSeconds || 0),
+              voiceDurationSeconds: session.voiceUri ? String(session.voiceDurationSeconds || 0) : '',
               startLocation: JSON.stringify(session.startLocation || null),
               endLocation: JSON.stringify(session.endLocation || null),
+              ...(session.customerMet === false && session.nextFollowUpDate ? { nextFollowUpDate: session.nextFollowUpDate } : {}),
               ...(session.recoveryForm ? { recoveryForm: JSON.stringify(session.recoveryForm) } : {}),
               ...(session.adminAssignmentId ? { adminAssignmentId: String(session.adminAssignmentId) } : {}),
               ...(session.adminLoanRef ? { adminLoanRef: String(session.adminLoanRef) } : {}),
-            }, { voice: toFileUri(session.voiceUri) });
-            try {
-              await copyRecordingToCache(session.sessionId || session.deviceSessionId, session.voiceUri);
-            } catch (_) {}
+            };
+            const walkFilesMap = {};
+            if (session.voiceUri) walkFilesMap.voice = toFileUri(session.voiceUri);
+            if (session.proofPhotoUri) walkFilesMap.proofPhoto = toFileUri(session.proofPhotoUri);
+
+            await apiUploadFiles('/recovery/sync', walkMultipartFields, walkFilesMap);
+            if (session.voiceUri) {
+              try {
+                await copyRecordingToCache(session.sessionId || session.deviceSessionId, session.voiceUri);
+              } catch (_) {}
+            }
           } else {
             const walkSyncPayload = {
               ...session,
@@ -530,6 +549,7 @@ export async function syncPendingSessions() {
               walkSyncPayload.customerMet = false;
               const nmr = session.notMetReason || session.visitRemarks;
               if (nmr) walkSyncPayload.notMetReason = nmr;
+              if (session.nextFollowUpDate) walkSyncPayload.nextFollowUpDate = session.nextFollowUpDate;
             }
             if (session.recoveryForm) {
               walkSyncPayload.recoveryForm = session.recoveryForm;
@@ -548,6 +568,7 @@ export async function syncPendingSessions() {
           }
           removePhoto(session.startPhotoUri);
           removePhoto(session.endPhotoUri);
+          removePhoto(session.proofPhotoUri);
           synced++;
         }
       } catch (err) {

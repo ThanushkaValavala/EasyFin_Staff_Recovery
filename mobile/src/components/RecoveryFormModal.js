@@ -8,6 +8,7 @@ import {
   ScrollView,
   KeyboardAvoidingView,
   Platform,
+  ActivityIndicator,
   StyleSheet,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -15,7 +16,6 @@ import DateCalendar from './DateCalendar';
 import {
   formatShortDate,
   getTodayISTKey,
-  shouldShowVisitsMetField,
   validateRecoveryForm,
 } from '../utils/recoveryForm';
 import { useKeyboardInset, scrollInputIntoView } from '../utils/keyboardInset';
@@ -26,6 +26,8 @@ export default function RecoveryFormModal({
   onChangeDraft,
   onSubmit,
   onClose,
+  visitStats = null,
+  visitStatsLoading = false,
 }) {
   const [errors, setErrors] = useState({});
   const [calendarOpen, setCalendarOpen] = useState(false);
@@ -33,8 +35,6 @@ export default function RecoveryFormModal({
   const scrollViewRef = useRef(null);
   const scrollYRef = useRef(0);
   const focusedInputRef = useRef(null);
-  const visitsCountInputRef = useRef(null);
-  const visitsMetCountInputRef = useRef(null);
   const amountCollectedInputRef = useRef(null);
   const promisedAmountInputRef = useRef(null);
 
@@ -78,15 +78,11 @@ export default function RecoveryFormModal({
 
   const updateField = (field, value) => {
     const next = { ...draft, [field]: value };
-    if (field === 'visitsCount' && !shouldShowVisitsMetField(value)) {
-      next.visitsMetCount = '';
-    }
     onChangeDraft(next);
-    if (errors[field] || (field === 'visitsCount' && errors.visitsMetCount)) {
+    if (errors[field]) {
       setErrors((prev) => {
         const copy = { ...prev };
         delete copy[field];
-        if (field === 'visitsCount') delete copy.visitsMetCount;
         return copy;
       });
     }
@@ -102,8 +98,11 @@ export default function RecoveryFormModal({
     onSubmit(res.value);
   };
 
-  const showMetField = shouldShowVisitsMetField(draft.visitsCount);
   const formattedNextDate = draft.nextVisitDate ? formatShortDate(draft.nextVisitDate) : '';
+  const timesAssignedText =
+    visitStats && visitStats.timesAssigned != null ? String(visitStats.timesAssigned) : 'Not available';
+  const timesMetText =
+    visitStats && visitStats.timesMet != null ? String(visitStats.timesMet) : 'Not available';
 
   return (
     <Modal
@@ -161,49 +160,27 @@ export default function RecoveryFormModal({
                 }
               }}
             >
-              {/* 1. Number of visits for the customer */}
-              <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Number of visits for the customer *</Text>
-                <TextInput
-                  ref={visitsCountInputRef}
-                  style={[styles.input, errors.visitsCount && styles.inputError]}
-                  value={draft.visitsCount}
-                  onChangeText={(t) => updateField('visitsCount', t.replace(/[^0-9]/g, ''))}
-                  onFocus={() => handleInputFocus(visitsCountInputRef)}
-                  onBlur={() => handleInputBlur(visitsCountInputRef)}
-                  placeholder="0 to 99"
-                  placeholderTextColor="#94A3B8"
-                  keyboardType="number-pad"
-                  maxLength={3}
-                />
-                {errors.visitsCount ? (
-                  <Text style={styles.errorText}>{errors.visitsCount}</Text>
-                ) : null}
+              {/* Read-only customer visit stats */}
+              <View style={styles.statsCard}>
+                <View style={styles.statsRow}>
+                  <Text style={styles.statsLabel}>Number of times assigned</Text>
+                  {visitStatsLoading ? (
+                    <ActivityIndicator size="small" color="#2563EB" />
+                  ) : (
+                    <Text style={styles.statsValue}>{timesAssignedText}</Text>
+                  )}
+                </View>
+                <View style={[styles.statsRow, { marginTop: 8 }]}>
+                  <Text style={styles.statsLabel}>Number of times customer met</Text>
+                  {visitStatsLoading ? (
+                    <ActivityIndicator size="small" color="#2563EB" />
+                  ) : (
+                    <Text style={styles.statsValue}>{timesMetText}</Text>
+                  )}
+                </View>
               </View>
 
-              {/* 1a. Number of visits when the customer was met (only if Q1 > 0) */}
-              {showMetField ? (
-                <View style={styles.fieldGroup}>
-                  <Text style={styles.label}>Number of visits when the customer was met *</Text>
-                  <TextInput
-                    ref={visitsMetCountInputRef}
-                    style={[styles.input, errors.visitsMetCount && styles.inputError]}
-                    value={draft.visitsMetCount}
-                    onChangeText={(t) => updateField('visitsMetCount', t.replace(/[^0-9]/g, ''))}
-                    onFocus={() => handleInputFocus(visitsMetCountInputRef)}
-                    onBlur={() => handleInputBlur(visitsMetCountInputRef)}
-                    placeholder={`0 to ${draft.visitsCount}`}
-                    placeholderTextColor="#94A3B8"
-                    keyboardType="number-pad"
-                    maxLength={3}
-                  />
-                  {errors.visitsMetCount ? (
-                    <Text style={styles.errorText}>{errors.visitsMetCount}</Text>
-                  ) : null}
-                </View>
-              ) : null}
-
-              {/* 2. Amount collected (Rs) */}
+              {/* 1. Amount collected (Rs) */}
               <View style={styles.fieldGroup}>
                 <Text style={styles.label}>Amount collected (Rs) *</Text>
                 <TextInput
@@ -222,9 +199,9 @@ export default function RecoveryFormModal({
                 ) : null}
               </View>
 
-              {/* 3. Next day to visit */}
+              {/* 2. Next date of visit */}
               <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Next day to visit *</Text>
+                <Text style={styles.label}>Next date of visit *</Text>
                 <TouchableOpacity
                   style={[styles.dateField, errors.nextVisitDate && styles.inputError]}
                   onPress={() => setCalendarOpen(true)}
@@ -246,9 +223,9 @@ export default function RecoveryFormModal({
                 ) : null}
               </View>
 
-              {/* 4. Promised amount (Rs) */}
+              {/* 3. Promised amount (Rs) */}
               <View style={styles.fieldGroup}>
-                <Text style={styles.label}>How much did the customer promise to pay (Rs)? *</Text>
+                <Text style={styles.label}>Amount promised by customer (Rs) *</Text>
                 <TextInput
                   ref={promisedAmountInputRef}
                   style={[styles.input, errors.promisedAmount && styles.inputError]}
@@ -390,6 +367,31 @@ const styles = StyleSheet.create({
   },
   fieldGroup: {
     marginBottom: 16,
+  },
+  statsCard: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 16,
+  },
+  statsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  statsLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#475569',
+    flex: 1,
+  },
+  statsValue: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0F172A',
   },
   label: {
     fontSize: 13,

@@ -17,8 +17,6 @@ const MONTH_LONG = [
 ];
 
 export const INITIAL_RECOVERY_FORM_DRAFT = {
-  visitsCount: '',
-  visitsMetCount: '',
   amountCollected: '',
   nextVisitDate: '',
   promisedAmount: '',
@@ -213,76 +211,37 @@ function validateAmountField(raw, label) {
   return { ok: true, value: Math.round(num * 100) / 100 };
 }
 
-export function shouldShowVisitsMetField(visitsCountRaw) {
-  const parsed = parseWholeNumber(visitsCountRaw);
-  return parsed.ok && parsed.value > 0;
-}
-
 /**
- * Validates all 5 recovery form questions.
+ * Validates the recovery form questions (amountCollected, nextVisitDate, promisedAmount, addressNotFound).
  * Returns { valid: true, errors: {}, value: {...} } or { valid: false, errors: {...}, value: null }.
  */
 export function validateRecoveryForm(draft, options = {}) {
   const input = draft || {};
   const errors = {};
 
-  // 1. Number of visits for the customer (0..99)
-  const vRes = parseWholeNumber(input.visitsCount);
-  let visitsCount = null;
-  if (!vRes.ok) {
-    errors.visitsCount =
-      vRes.reason === 'empty'
-        ? 'Please enter number of visits.'
-        : 'Enter a whole number from 0 to 99.';
-  } else if (vRes.value < 0 || vRes.value > 99) {
-    errors.visitsCount = vRes.value > 99 ? 'Cannot be more than 99.' : 'Enter a whole number from 0 to 99.';
-  } else {
-    visitsCount = vRes.value;
-  }
-
-  // 1a. Number of visits when customer was met (only when visitsCount > 0)
-  let visitsMetCount = 0;
-  if (visitsCount !== null && visitsCount > 0) {
-    const mRes = parseWholeNumber(input.visitsMetCount);
-    if (!mRes.ok) {
-      errors.visitsMetCount =
-        mRes.reason === 'empty'
-          ? 'Please enter number of visits when customer was met.'
-          : `Enter a whole number from 0 to ${visitsCount}.`;
-    } else if (mRes.value < 0) {
-      errors.visitsMetCount = `Enter a whole number from 0 to ${visitsCount}.`;
-    } else if (mRes.value > visitsCount) {
-      errors.visitsMetCount = `Cannot be more than ${visitsCount}`;
-    } else {
-      visitsMetCount = mRes.value;
-    }
-  } else {
-    visitsMetCount = 0;
-  }
-
-  // 2. Amount collected (Rs)
+  // 1. Amount collected (Rs)
   const colRes = validateAmountField(input.amountCollected, 'amount collected');
   if (!colRes.ok) {
     errors.amountCollected = colRes.error;
   }
 
-  // 3. Next day to visit
+  // 2. Next date of visit
   const nextVisitDate = String(input.nextVisitDate || '').trim();
   if (!nextVisitDate) {
-    errors.nextVisitDate = 'Please select next day to visit.';
+    errors.nextVisitDate = 'Please select next date of visit.';
   } else if (!isValidDateKey(nextVisitDate)) {
     errors.nextVisitDate = 'Please select a valid date.';
   } else if (options.todayKey && nextVisitDate < options.todayKey) {
     errors.nextVisitDate = 'Next visit date cannot be in the past.';
   }
 
-  // 4. Promised amount (Rs)
+  // 3. Promised amount (Rs)
   const promRes = validateAmountField(input.promisedAmount, 'promised amount');
   if (!promRes.ok) {
     errors.promisedAmount = promRes.error;
   }
 
-  // 5. Address not found? (boolean)
+  // 4. Address not found? (boolean)
   if (input.addressNotFound !== true && input.addressNotFound !== false) {
     errors.addressNotFound = 'Please choose Yes or No.';
   }
@@ -295,8 +254,6 @@ export function validateRecoveryForm(draft, options = {}) {
     valid: true,
     errors: {},
     value: {
-      visitsCount,
-      visitsMetCount,
       amountCollected: colRes.value,
       nextVisitDate,
       promisedAmount: promRes.value,
@@ -311,8 +268,6 @@ export function recoveryFormToDraft(form) {
     return { ...INITIAL_RECOVERY_FORM_DRAFT };
   }
   return {
-    visitsCount: form.visitsCount != null ? String(form.visitsCount) : '',
-    visitsMetCount: form.visitsMetCount != null ? String(form.visitsMetCount) : '',
     amountCollected: form.amountCollected != null ? String(form.amountCollected) : '',
     nextVisitDate: form.nextVisitDate || '',
     promisedAmount: form.promisedAmount != null ? String(form.promisedAmount) : '',
@@ -327,18 +282,16 @@ export function computeCompleteScreenState({
   checkingPhoto = false,
   needsEndPhoto = false,
   hasEndPhoto = true,
+  hasProofPhoto = false,
   customerMet = null,
-  visitedNames = [],
   visitRemarks = '',
   recoveryForm = null,
+  nextFollowUpDate = '',
 }) {
   const trimmedRemarks = String(visitRemarks || '').trim();
-  const hasValidNames =
-    customerMet === true &&
-    Array.isArray(visitedNames) &&
-    visitedNames.some((n) => String(n || '').trim().length > 0);
   const photoCheckIdle = !checkingPhoto;
   const endPhotoReady = !needsEndPhoto || Boolean(hasEndPhoto);
+  const proofPhotoReady = Boolean(hasProofPhoto);
   const optionChosen = customerMet !== null && customerMet !== undefined;
   const remarksValid = trimmedRemarks.length > 0;
   const hasSubmittedForm = Boolean(
@@ -346,11 +299,17 @@ export function computeCompleteScreenState({
       typeof recoveryForm === 'object' &&
       isValidDateKey(recoveryForm.nextVisitDate)
   );
+  const hasFollowUpDate = isValidDateKey(nextFollowUpDate);
+  const outcomeStepReady =
+    customerMet === true
+      ? hasSubmittedForm
+      : customerMet === false
+      ? hasFollowUpDate
+      : false;
 
   const canFillForm =
     !submitting &&
-    optionChosen &&
-    (customerMet === true ? hasValidNames : true) &&
+    customerMet === true &&
     remarksValid;
 
   const canEndRecovery =
@@ -358,9 +317,9 @@ export function computeCompleteScreenState({
     photoCheckIdle &&
     endPhotoReady &&
     optionChosen &&
-    (customerMet === true ? hasValidNames : true) &&
     remarksValid &&
-    hasSubmittedForm;
+    outcomeStepReady &&
+    proofPhotoReady;
 
   let missingText = '';
   if (!submitting) {
@@ -370,12 +329,14 @@ export function computeCompleteScreenState({
       missingText = 'Capture ending speedometer photo to proceed';
     } else if (!optionChosen) {
       missingText = 'Select Visited or Not visited to proceed';
-    } else if (customerMet === true && !hasValidNames) {
-      missingText = 'Enter at least one name to proceed';
     } else if (!remarksValid) {
       missingText = 'Add remarks to continue';
-    } else if (!hasSubmittedForm) {
+    } else if (customerMet === true && !hasSubmittedForm) {
       missingText = 'Fill and submit the form to continue';
+    } else if (customerMet === false && !hasFollowUpDate) {
+      missingText = 'Add a follow-up date to continue';
+    } else if (!proofPhotoReady) {
+      missingText = 'Add a photo proof to continue';
     }
   }
 
@@ -384,6 +345,7 @@ export function computeCompleteScreenState({
     canEndRecovery,
     missingText,
     hasSubmittedForm,
+    hasFollowUpDate,
   };
 }
 
@@ -412,7 +374,10 @@ export function buildUpcomingVisitReminder(sessions, now = new Date()) {
 
   const byDate = new Map();
   for (const session of sessions) {
-    const nextDate = session?.recoveryForm?.nextVisitDate;
+    const isNotVisited = session?.customerMet === false || session?.customerMet === 'false';
+    const nextDate = isNotVisited
+      ? session?.nextFollowUpDate || session?.recoveryForm?.nextVisitDate
+      : session?.recoveryForm?.nextVisitDate;
     if (!isValidDateKey(nextDate)) continue;
     if (nextDate < todayKey) continue;
 
