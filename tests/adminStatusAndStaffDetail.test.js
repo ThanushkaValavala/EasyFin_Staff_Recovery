@@ -446,7 +446,17 @@ describe('Admin Recovery Status & Staff Admin Task Detail', { timeout: 45000 }, 
     const keys = Object.keys(res.body);
     assert.deepEqual(
       keys.sort(),
-      ['agent', 'assignmentStatus', 'recoveryStatus', 'remarks', 'success']
+      [
+        'agent',
+        'assignmentStatus',
+        'formAvailable',
+        'nextFollowUpDate',
+        'outcome',
+        'recoveryForm',
+        'recoveryStatus',
+        'remarks',
+        'success',
+      ]
     );
     assert.equal(res.body.voicePath, undefined);
     assert.equal(res.body.voiceNoteUrl, undefined);

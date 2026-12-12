@@ -10,6 +10,7 @@ router.post('/auth/login', adminAuthController.login);
 router.get('/me', adminProtect, adminAuthController.getMe);
 router.get('/recovery-tasks', adminProtect, adminRecoveryTasksController.listRecoveryTasks);
 router.get('/recovery-tasks/:id/status', adminProtect, adminRecoveryTasksController.getRecoveryTaskStatus);
+router.get('/recovery-tasks/:id/form-pdf', adminProtect, adminRecoveryTasksController.downloadRecoveryTaskFormPdf);
 router.get('/recovery-tasks/:id', adminProtect, adminRecoveryTasksController.getRecoveryTaskById);
 
 router.get('/assign-tasks/:loanId/summary', adminProtect, adminAssignTasksController.getAssignSummary);

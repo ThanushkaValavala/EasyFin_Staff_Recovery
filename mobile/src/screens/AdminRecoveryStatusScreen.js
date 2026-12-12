@@ -6,12 +6,48 @@ import {
   StyleSheet,
   ScrollView,
   ActivityIndicator,
+  Platform,
+  Linking,
+  Share,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import * as SecureStore from 'expo-secure-store';
+import { File, Paths } from 'expo-file-system';
+import { downloadAsync, getContentUriAsync } from 'expo-file-system/legacy';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { adminApiGet } from '../api';
+import { API_URL } from '../config';
+import { formatRs, formatShortDate } from '../utils/recoveryForm';
+
+function formatDateValue(val) {
+  if (!val) return '-';
+  const str = String(val).trim();
+  if (!str) return '-';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    return formatShortDate(str) || '-';
+  }
+  const d = new Date(str);
+  if (Number.isNaN(d.getTime())) return '-';
+  const ist = new Date(d.getTime() + 330 * 60 * 1000);
+  const y = ist.getUTCFullYear();
+  const m = String(ist.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(ist.getUTCDate()).padStart(2, '0');
+  return formatShortDate(`${y}-${m}-${day}`) || '-';
+}
+
+function formatAmountValue(val) {
+  if (val === undefined || val === null || val === '') return '-';
+  const num = Number(val);
+  if (!Number.isFinite(num)) return '-';
+  return formatRs(num);
+}
+
+function formatBoolValue(val) {
+  if (val === true) return 'Yes';
+  if (val === false) return 'No';
+  return '-';
+}
 
 function DetailRow({ label, value, isLast = false }) {
   return (
@@ -29,6 +65,8 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
   const [statusData, setStatusData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [formDownloading, setFormDownloading] = useState(false);
+  const [formDownloadError, setFormDownloadError] = useState('');
 
   const loadStatus = useCallback(async () => {
     if (!taskId) {
@@ -68,6 +106,49 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
     loadStatus();
   };
 
+  const handleDownloadForm = async () => {
+    if (formDownloading || !taskId) return;
+    setFormDownloading(true);
+    setFormDownloadError('');
+    try {
+      const token = await SecureStore.getItemAsync('adminToken');
+      if (!token) {
+        await SecureStore.deleteItemAsync('adminData');
+        navigation.reset({ index: 0, routes: [{ name: 'Entry' }] });
+        return;
+      }
+
+      const filename = `EasyFin_Recovery_Form_${taskId}.pdf`;
+      const targetFile = new File(Paths.cache, filename);
+      const url = `${API_URL}/admin/recovery-tasks/${encodeURIComponent(taskId)}/form-pdf`;
+      const result = await downloadAsync(url, targetFile.uri, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      if (result.status === 401 || result.status === 403) {
+        await SecureStore.deleteItemAsync('adminToken');
+        await SecureStore.deleteItemAsync('adminData');
+        navigation.reset({ index: 0, routes: [{ name: 'Entry' }] });
+        return;
+      }
+
+      if (result.status !== 200) {
+        throw new Error('Could not download the recovery form. Please try again.');
+      }
+
+      if (Platform.OS === 'android') {
+        const contentUri = await getContentUriAsync(result.uri);
+        await Linking.openURL(contentUri);
+      } else {
+        await Share.share({ url: result.uri, title: filename });
+      }
+    } catch (_e) {
+      setFormDownloadError('Could not download the recovery form. Please try again.');
+    } finally {
+      setFormDownloading(false);
+    }
+  };
+
   const assignmentStatus = statusData?.assignmentStatus || 'Not Assigned';
   const isAssigned = assignmentStatus === 'Assigned';
   const agentName = statusData?.agent?.name || '-';
@@ -77,6 +158,10 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
     typeof statusData?.remarks === 'string' && statusData.remarks.trim()
       ? statusData.remarks.trim()
       : 'No remarks available';
+  const outcome = statusData?.outcome || null;
+  const recoveryForm = statusData?.recoveryForm || null;
+  const formAvailable = Boolean(statusData?.formAvailable && outcome === 'Met' && recoveryForm);
+  const nextFollowUpDate = statusData?.nextFollowUpDate || null;
 
   return (
     <View style={styles.container}>
@@ -137,6 +222,89 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
             <Text style={styles.sectionTitle}>Recovery Remarks</Text>
             <Text style={styles.remarksBody}>{remarksText}</Text>
           </View>
+
+          {outcome ? (
+            <View style={styles.card}>
+              <Text style={styles.sectionTitle}>Customer Outcome</Text>
+              <DetailRow
+                label="Customer Outcome"
+                value={outcome}
+                isLast={outcome !== 'Not Met'}
+              />
+              {outcome === 'Not Met' ? (
+                <DetailRow
+                  label="Follow-up Date"
+                  value={formatDateValue(nextFollowUpDate)}
+                  isLast
+                />
+              ) : null}
+            </View>
+          ) : null}
+
+          {outcome === 'Met' && recoveryForm ? (
+            <View style={styles.card}>
+              <Text style={styles.sectionTitle}>Recovery Form</Text>
+              {recoveryForm.timesAssigned != null ? (
+                <DetailRow
+                  label="Times assigned"
+                  value={String(recoveryForm.timesAssigned)}
+                />
+              ) : null}
+              {recoveryForm.timesMet != null ? (
+                <DetailRow
+                  label="Times met"
+                  value={String(recoveryForm.timesMet)}
+                />
+              ) : null}
+              <DetailRow
+                label="Amount collected"
+                value={formatAmountValue(recoveryForm.amountCollected)}
+              />
+              <DetailRow
+                label="Next date of visit"
+                value={formatDateValue(recoveryForm.nextVisitDate)}
+              />
+              <DetailRow
+                label="Amount promised"
+                value={formatAmountValue(recoveryForm.promisedAmount)}
+              />
+              <DetailRow
+                label="Address not found"
+                value={formatBoolValue(recoveryForm.addressNotFound)}
+              />
+              <DetailRow
+                label="Submitted on"
+                value={formatDateValue(recoveryForm.submittedAt)}
+                isLast
+              />
+
+              {formAvailable ? (
+                <View style={styles.downloadWrap}>
+                  <TouchableOpacity
+                    style={[styles.downloadBtn, formDownloading && styles.downloadBtnDisabled]}
+                    onPress={handleDownloadForm}
+                    disabled={formDownloading}
+                    activeOpacity={0.8}
+                  >
+                    {formDownloading ? (
+                      <>
+                        <ActivityIndicator size="small" color="#FFFFFF" style={{ marginRight: 8 }} />
+                        <Text style={styles.downloadBtnText}>Downloading...</Text>
+                      </>
+                    ) : (
+                      <>
+                        <Ionicons name="download-outline" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+                        <Text style={styles.downloadBtnText}>Download Form</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                  {formDownloadError ? (
+                    <Text style={styles.downloadErrorText}>{formDownloadError}</Text>
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
+          ) : null}
         </ScrollView>
       )}
     </View>
@@ -255,5 +423,32 @@ const styles = StyleSheet.create({
     color: '#0F172A',
     lineHeight: 22,
     paddingTop: 4,
+  },
+  downloadWrap: {
+    marginTop: 10,
+  },
+  downloadBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#2563EB',
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+  },
+  downloadBtnDisabled: {
+    opacity: 0.65,
+  },
+  downloadBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  downloadErrorText: {
+    marginTop: 8,
+    fontSize: 12,
+    color: '#DC2626',
+    textAlign: 'center',
+    fontWeight: '500',
   },
 });

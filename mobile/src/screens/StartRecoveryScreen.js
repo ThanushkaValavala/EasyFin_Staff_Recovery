@@ -80,6 +80,12 @@ export default function StartRecoveryScreen({ route, navigation }) {
 
   // ── Planned Location ──────────────────────────────────────────────────────
   const isAssignedCustomer = Boolean(route?.params?.customer);
+  const assignedCustomerName = String(
+    route?.params?.customer?.customerName ||
+    route?.params?.customer?.name ||
+    route?.params?.customerName ||
+    ''
+  ).trim();
   const initialPlannedLoc = route?.params?.plannedLocation || (route?.params?.customer ? {
     name: route.params.customer.fullAddress || route.params.customer.location || 'Customer Address',
     latitude: route.params.customer.latitude || 0,
@@ -639,6 +645,19 @@ export default function StartRecoveryScreen({ route, navigation }) {
             ) : null}
           </>
         )}
+
+        {/* ── CUSTOMER NAME (assigned task only) ───────────────────────── */}
+        {assignedCustomerName ? (
+          <>
+            <Text style={styles.sectionLabel}>Customer</Text>
+            <View style={[styles.inputWrapper, styles.readOnlyBox]}>
+              <Ionicons name="person-outline" size={20} color="#64748B" style={styles.inputIcon} />
+              <Text style={styles.readOnlyText} numberOfLines={2}>
+                {assignedCustomerName}
+              </Text>
+            </View>
+          </>
+        ) : null}
 
         {/* ── STEP 3: NUMBER OF PERSONS ─────────────────────────────────── */}
         <Text style={styles.sectionLabel}>3. Number of persons to visit *</Text>
