@@ -359,6 +359,8 @@ export default function StartRecoveryScreen({ route, navigation }) {
       console.log('[StartRecovery] API_REQUEST_STARTED', { vehicleType: transportMode, deviceSessionId });
 
       // Extra fields to include in the start call
+      const adminAssignmentId = route?.params?.adminAssignmentId || route?.params?.customer?.adminAssignmentId || '';
+      const adminLoanRef = route?.params?.adminLoanRef || route?.params?.customer?.adminLoanRef || '';
       const extraFields = {
         plannedLocation: JSON.stringify(plannedLocation),
         plannedPersonCount: String(personCount),
@@ -366,6 +368,8 @@ export default function StartRecoveryScreen({ route, navigation }) {
         customerId: route?.params?.customerId || route?.params?.customer?.customerId || '',
         customerRefId: route?.params?.customer?.customerId || route?.params?.customerId || '',
         customerName: route?.params?.customer?.customerName || route?.params?.customer?.name || '',
+        ...(adminAssignmentId ? { adminAssignmentId: String(adminAssignmentId) } : {}),
+        ...(adminLoanRef ? { adminLoanRef: String(adminLoanRef) } : {}),
       };
 
       let data;
@@ -382,6 +386,8 @@ export default function StartRecoveryScreen({ route, navigation }) {
           customerId: route?.params?.customerId || route?.params?.customer?.customerId || '',
           customerRefId: route?.params?.customer?.customerId || route?.params?.customerId || '',
           customerName: route?.params?.customer?.customerName || route?.params?.customer?.name || '',
+          ...(adminAssignmentId ? { adminAssignmentId } : {}),
+          ...(adminLoanRef ? { adminLoanRef } : {}),
         });
       } else {
         // BIKE / CAR: multipart with starting speedometer photo
@@ -420,6 +426,8 @@ export default function StartRecoveryScreen({ route, navigation }) {
         plannedLocation,
         plannedPersonCount: personCount,
         plannedNames: trimmedNames,
+        ...(adminAssignmentId ? { adminAssignmentId } : {}),
+        ...(adminLoanRef ? { adminLoanRef } : {}),
       };
 
       console.log('[StartRecovery] NAVIGATING_TO_ACTIVE_RECOVERY', { sessionId: createdSession.sessionId });
@@ -494,6 +502,8 @@ export default function StartRecoveryScreen({ route, navigation }) {
           plannedLocation,
           plannedPersonCount: personCount,
           plannedNames: trimmedNames,
+          ...(route?.params?.adminAssignmentId ? { adminAssignmentId: route.params.adminAssignmentId } : {}),
+          ...(route?.params?.adminLoanRef ? { adminLoanRef: route.params.adminLoanRef } : {}),
           _syncStatus: 'PENDING',
         };
 

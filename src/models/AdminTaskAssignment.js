@@ -41,6 +41,9 @@ const adminTaskAssignmentSchema = new mongoose.Schema(
       default: 'Assigned',
       trim: true,
     },
+    completedAt: {
+      type: Date,
+    },
     round: {
       type: Number,
     },

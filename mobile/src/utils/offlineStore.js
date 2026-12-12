@@ -442,6 +442,12 @@ export async function syncPendingSessions() {
             if (session.recoveryForm) {
               base.recoveryForm = JSON.stringify(session.recoveryForm);
             }
+            if (session.adminAssignmentId) {
+              base.adminAssignmentId = String(session.adminAssignmentId);
+            }
+            if (session.adminLoanRef) {
+              base.adminLoanRef = String(session.adminLoanRef);
+            }
             return base;
           })();
           await apiUploadFiles(
@@ -497,6 +503,8 @@ export async function syncPendingSessions() {
               startLocation: JSON.stringify(session.startLocation || null),
               endLocation: JSON.stringify(session.endLocation || null),
               ...(session.recoveryForm ? { recoveryForm: JSON.stringify(session.recoveryForm) } : {}),
+              ...(session.adminAssignmentId ? { adminAssignmentId: String(session.adminAssignmentId) } : {}),
+              ...(session.adminLoanRef ? { adminLoanRef: String(session.adminLoanRef) } : {}),
             }, { voice: toFileUri(session.voiceUri) });
             try {
               await copyRecordingToCache(session.sessionId || session.deviceSessionId, session.voiceUri);

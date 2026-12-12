@@ -4,6 +4,7 @@ const { getSignedUrl } = require('../services/storage');
 
 const VOICE_BUCKET = process.env.SUPABASE_VOICE_BUCKET || 'voice-notes';
 const STALE_LOCK_TIMEOUT_MS = 24 * 60 * 60 * 1000; // 24 hours
+const useAdminTaskAssignments = () => process.env.USE_ADMIN_TASK_ASSIGNMENTS === 'true';
 
 // Helper to format date & time
 const formatDateTime = (date) => {
@@ -28,6 +29,9 @@ const formatDateTime = (date) => {
  */
 exports.getAssignedTasks = async (req, res) => {
   try {
+    if (useAdminTaskAssignments()) {
+      return await getAssignedAdminTasks(req, res);
+    }
     const { Customer, Assignment, RecoverySession } = req.models || {};
     if (!Customer) {
       return res.status(503).json({ success: false, message: 'Database models not initialized.' });
@@ -169,6 +173,9 @@ exports.getAssignedTasks = async (req, res) => {
  */
 exports.getCompletedTasks = async (req, res) => {
   try {
+    if (useAdminTaskAssignments()) {
+      return await getCompletedAdminTasks(req, res);
+    }
     const { CompletedTask } = req.models || {};
     if (!CompletedTask) {
       return res.status(503).json({ success: false, message: 'Database models not initialized.' });
@@ -302,6 +309,9 @@ exports.getCompletedTasks = async (req, res) => {
  */
 exports.getLocations = async (req, res) => {
   try {
+    if (useAdminTaskAssignments()) {
+      return await getAdminTaskLocations(req, res);
+    }
     const { Customer, Assignment } = req.models || {};
     if (!Customer) {
       return res.status(503).json({ success: false, message: 'Database models not initialized.' });
@@ -893,5 +903,414 @@ exports.getCompletedTaskDetail = async (req, res) => {
   } catch (error) {
     console.error('getCompletedTaskDetail error:', error);
     return res.status(500).json({ success: false, message: 'Failed to retrieve task detail.' });
+  }
+};
+
+// ── Admin Task Assignments (USE_ADMIN_TASK_ASSIGNMENTS=true) ──────────────────
+
+async function fetchAdminLoansMap(AdminCustomerLoan, assignments) {
+  const loanIds = [...new Set(assignments.map((a) => a.loanRef).filter(Boolean).map(String))];
+  if (!loanIds.length) return new Map();
+  const loans = await AdminCustomerLoan.find({ _id: { $in: loanIds } }).lean();
+  const map = new Map();
+  for (const loan of loans) {
+    map.set(loan._id.toString(), loan);
+  }
+  return map;
+}
+
+function buildAdminCustomerShape(assignment, loan) {
+  const memberId = (loan && loan.memberId) || assignment.memberId || '';
+  const customerName = (loan && loan.name) || '';
+  const phoneNumber = (loan && loan.mobileNo) || '';
+  const loc = (loan && loan.location) || '';
+  return {
+    _id: assignment._id,
+    customerId: memberId,
+    customerName,
+    name: customerName,
+    phoneNumber,
+    fullAddress: loc,
+    location: loc,
+    area: loc,
+    isAdminTask: true,
+    adminAssignmentId: assignment._id,
+    adminLoanRef: assignment.loanRef,
+    employeeId: assignment.employeeId || '',
+    status: assignment.status || 'Assigned',
+  };
+}
+
+async function getAssignedAdminTasks(req, res) {
+  const { AdminTaskAssignment, AdminCustomerLoan, RecoverySession } = req.models || {};
+  if (!AdminTaskAssignment || !AdminCustomerLoan) {
+    return res.status(503).json({ success: false, message: 'Database models not initialized.' });
+  }
+
+  const agentId = req.agent._id;
+  const agentStr = agentId.toString();
+  const { search, location, area } = req.query;
+
+  const assignments = await AdminTaskAssignment.find({
+    staffId: agentId,
+    status: { $ne: 'Completed' }
+  })
+    .sort({ updatedAt: -1 })
+    .lean();
+
+  const loanMap = await fetchAdminLoansMap(AdminCustomerLoan, assignments);
+
+  const locParam = String(location || area || '').trim();
+  const hasLocFilter = Boolean(
+    locParam && locParam.toLowerCase() !== 'all' && locParam.toLowerCase() !== 'all locations'
+  );
+  const locRegex = hasLocFilter ? new RegExp(locParam, 'i') : null;
+
+  const searchParam = String(search || '').trim();
+  const searchRegex = searchParam ? new RegExp(searchParam, 'i') : null;
+
+  const assignmentIds = assignments.map((a) => a._id);
+  const activeSessionMap = new Map();
+  if (RecoverySession && assignmentIds.length) {
+    const activeSessions = await RecoverySession.find({
+      adminAssignmentId: { $in: assignmentIds },
+      $or: [{ agentId }, { staffId: agentStr }],
+      status: 'ACTIVE'
+    })
+      .sort({ startTime: -1 })
+      .lean();
+    for (const s of activeSessions) {
+      const key = s.adminAssignmentId ? s.adminAssignmentId.toString() : '';
+      if (key && !activeSessionMap.has(key)) {
+        activeSessionMap.set(key, s);
+      }
+    }
+  }
+
+  const tasks = [];
+  for (const a of assignments) {
+    const loan = a.loanRef ? loanMap.get(a.loanRef.toString()) : null;
+    if (!loan) continue;
+
+    const memberId = loan.memberId || a.memberId || '';
+    const customerName = loan.name || '';
+    const phoneNumber = loan.mobileNo || '';
+    const loc = loan.location || '';
+
+    if (locRegex && !locRegex.test(loc)) continue;
+    if (searchRegex) {
+      const matched =
+        searchRegex.test(customerName) ||
+        searchRegex.test(phoneNumber) ||
+        searchRegex.test(loc) ||
+        searchRegex.test(memberId) ||
+        searchRegex.test(a.employeeId || '');
+      if (!matched) continue;
+    }
+
+    const activeSession = activeSessionMap.get(a._id.toString()) || null;
+    const isLockedByMe = Boolean(activeSession);
+
+    tasks.push({
+      id: a._id,
+      customerId: memberId,
+      customerName,
+      phoneNumber,
+      fullAddress: loc,
+      city: '',
+      location: loc,
+      area: loc,
+      latitude: 0,
+      longitude: 0,
+      recoveryStatus: isLockedByMe ? 'RECOVERY_IN_PROGRESS' : 'ASSIGNED',
+      activeRecoverySessionId: activeSession ? activeSession.sessionId : null,
+      activeRecoveryAgentId: isLockedByMe ? agentId : null,
+      activeAgentName: isLockedByMe ? (req.agent.name || '') : '',
+      activeAgentPhone: isLockedByMe ? (req.agent.phone || '') : '',
+      isLockedByMe,
+      isLockedByOther: false,
+      isSessionSubmitted: false,
+      canComplete: false,
+      activeSession: activeSession
+        ? {
+            sessionId: activeSession.sessionId,
+            status: activeSession.status,
+            distanceMeters: activeSession.distanceMeters || 0,
+            durationSeconds: activeSession.durationSeconds || 0,
+            endTime: activeSession.endTime
+          }
+        : null,
+      isAdminTask: true,
+      adminAssignmentId: a._id,
+      adminLoanRef: loan._id,
+      employeeId: a.employeeId || '',
+      status: a.status || 'Assigned',
+      group: loan.group || '',
+      loanDate: loan.loanDate || null,
+      loanAmount: loan.loanAmount ?? null,
+      monthlyEMI: loan.monthlyEMI ?? null,
+      pendingEMICount: loan.pendingEMICount ?? null,
+      pendingEMI: loan.pendingEMI ?? null,
+      approxPendingFine: loan.approxPendingFine ?? null,
+      approxPendingRisk: loan.approxPendingRisk ?? null,
+      totalPending: loan.totalPending ?? null,
+      latestCollectionDate: loan.latestCollectionDate || null,
+      lastPaymentAmount: loan.lastPaymentAmount ?? null,
+      loanStatus: loan.loanStatus || '',
+    });
+  }
+
+  return res.status(200).json({
+    success: true,
+    count: tasks.length,
+    tasks
+  });
+}
+
+async function getAdminTaskLocations(req, res) {
+  const { AdminTaskAssignment, AdminCustomerLoan } = req.models || {};
+  if (!AdminTaskAssignment || !AdminCustomerLoan) {
+    return res.status(503).json({ success: false, message: 'Database models not initialized.' });
+  }
+
+  const assignments = await AdminTaskAssignment.find({
+    staffId: req.agent._id,
+    status: { $ne: 'Completed' }
+  })
+    .select('loanRef')
+    .lean();
+
+  const loanIds = [...new Set(assignments.map((a) => a.loanRef).filter(Boolean).map(String))];
+  const loans = loanIds.length
+    ? await AdminCustomerLoan.find({ _id: { $in: loanIds } }).select('location').lean()
+    : [];
+
+  const locSet = new Set();
+  for (const loan of loans) {
+    if (loan.location && String(loan.location).trim()) {
+      locSet.add(String(loan.location).trim());
+    }
+  }
+
+  return res.status(200).json({
+    success: true,
+    locations: ['All Locations', ...Array.from(locSet).sort()]
+  });
+}
+
+async function getCompletedAdminTasks(req, res) {
+  const { AdminTaskAssignment, AdminCustomerLoan, RecoverySession } = req.models || {};
+  if (!AdminTaskAssignment || !AdminCustomerLoan) {
+    return res.status(503).json({ success: false, message: 'Database models not initialized.' });
+  }
+
+  const agentId = req.agent._id;
+  const agentStr = agentId.toString();
+  const { search, location, area, date, outcome } = req.query;
+
+  const assignments = await AdminTaskAssignment.find({
+    staffId: agentId,
+    status: 'Completed'
+  })
+    .sort({ completedAt: -1, updatedAt: -1 })
+    .lean();
+
+  const loanMap = await fetchAdminLoansMap(AdminCustomerLoan, assignments);
+  const assignmentIds = assignments.map((a) => a._id);
+  const sessionMap = new Map();
+  if (RecoverySession && assignmentIds.length) {
+    const sessions = await RecoverySession.find({
+      adminAssignmentId: { $in: assignmentIds },
+      $or: [{ agentId }, { staffId: agentStr }],
+      status: 'COMPLETED'
+    })
+      .sort({ endTime: -1, updatedAt: -1 })
+      .lean();
+    for (const s of sessions) {
+      const key = s.adminAssignmentId ? s.adminAssignmentId.toString() : '';
+      if (key && !sessionMap.has(key)) {
+        sessionMap.set(key, s);
+      }
+    }
+  }
+
+  const locParam = String(location || area || '').trim();
+  const hasLocFilter = Boolean(
+    locParam && locParam.toLowerCase() !== 'all' && locParam.toLowerCase() !== 'all locations'
+  );
+  const locRegex = hasLocFilter ? new RegExp(locParam, 'i') : null;
+  const searchParam = String(search || '').trim();
+  const searchRegex = searchParam ? new RegExp(searchParam, 'i') : null;
+
+  const now = new Date();
+  const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+
+  const completedTasks = [];
+  for (const a of assignments) {
+    const loan = a.loanRef ? loanMap.get(a.loanRef.toString()) : null;
+    if (!loan) continue;
+
+    const sess = sessionMap.get(a._id.toString()) || null;
+    const completedAt = a.completedAt || (sess && sess.endTime) || a.updatedAt || new Date();
+    const dt = formatDateTime(completedAt);
+    const loc = loan.location || '';
+    const memberId = loan.memberId || a.memberId || '';
+    const customerName = loan.name || '';
+    const phoneNumber = loan.mobileNo || '';
+    const sessOutcome = (sess && sess.outcome) || 'COMPLETED';
+
+    if (locRegex && !locRegex.test(loc)) continue;
+    if (outcome && outcome !== 'ALL' && sessOutcome !== outcome) continue;
+    if (date === 'TODAY' && new Date(completedAt) < startOfDay) continue;
+    if (date === 'WEEK' && new Date(completedAt) < weekAgo) continue;
+    if (date && date.length === 10 && dt.date !== date) continue;
+    if (searchRegex) {
+      const matched =
+        searchRegex.test(customerName) ||
+        searchRegex.test(phoneNumber) ||
+        searchRegex.test(loc) ||
+        searchRegex.test(memberId);
+      if (!matched) continue;
+    }
+
+    let voiceUrl = '';
+    const voiceStoragePath = (sess && sess.voicePath) || '';
+    if (voiceStoragePath) {
+      try {
+        voiceUrl = await getSignedUrl(VOICE_BUCKET, voiceStoragePath, 3600);
+      } catch (_) {}
+    }
+
+    const startEvId = (sess && sess.startSpeedometerEvidenceId) || '';
+    const endEvId = (sess && sess.endSpeedometerEvidenceId) || '';
+    const visitRemarks = (sess && (sess.visitRemarks || sess.visitNotes || sess.remarks)) || '';
+
+    completedTasks.push({
+      id: a._id,
+      taskId: a._id.toString(),
+      customerId: memberId,
+      customerRefId: memberId,
+      customerName,
+      phoneNumber,
+      fullAddress: loc,
+      location: loc,
+      area: loc,
+      city: '',
+      recoveryAgentName: req.agent.name || a.staffName || 'Recovery Agent',
+      recoveryAgentPhone: req.agent.phone || '',
+      completedAt,
+      completionDate: dt.date,
+      completionTime: dt.time,
+      sessionId: (sess && sess.sessionId) || '',
+      recoverySessionId: (sess && sess._id) || null,
+      distanceMeters: (sess && sess.distanceMeters) || 0,
+      durationSeconds: (sess && sess.durationSeconds) || 0,
+      voiceNoteUrl: voiceUrl,
+      voiceStoragePath,
+      startSpeedometerEvidenceId: startEvId,
+      endSpeedometerEvidenceId: endEvId,
+      startSpeedometerUrl: startEvId ? `/api/v1/recovery/evidence/${startEvId}/image` : '',
+      endSpeedometerUrl: endEvId ? `/api/v1/recovery/evidence/${endEvId}/image` : '',
+      outcome: sessOutcome,
+      visitNotes: visitRemarks,
+      visitRemarks,
+      isAdminTask: true,
+      adminAssignmentId: a._id,
+      adminLoanRef: loan._id,
+      employeeId: a.employeeId || '',
+      status: a.status,
+    });
+  }
+
+  return res.status(200).json({
+    success: true,
+    count: completedTasks.length,
+    completedTasks
+  });
+}
+
+/**
+ * POST /api/v1/tasks/admin/:assignmentId/start
+ * Starts or resumes an ACTIVE RecoverySession for an AdminTaskAssignment
+ */
+exports.startAdminTaskRecovery = async (req, res) => {
+  try {
+    const { AdminTaskAssignment, AdminCustomerLoan, RecoverySession } = req.models || {};
+    if (!AdminTaskAssignment || !AdminCustomerLoan || !RecoverySession) {
+      return res.status(503).json({ success: false, message: 'Database models not initialized.' });
+    }
+
+    const { assignmentId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(assignmentId)) {
+      return res.status(400).json({ success: false, message: 'Invalid assignment ID.' });
+    }
+
+    const agentId = req.agent._id;
+    const agentStr = agentId.toString();
+    const deviceSessionId = String((req.body && req.body.deviceSessionId) || '').trim();
+
+    const assignment = await AdminTaskAssignment.findOne({
+      _id: assignmentId,
+      staffId: agentId
+    });
+    if (!assignment) {
+      return res.status(404).json({ success: false, message: 'Assignment not found.' });
+    }
+    if (assignment.status === 'Completed') {
+      return res.status(400).json({ success: false, message: 'This assignment has already been completed.' });
+    }
+
+    const loan = await AdminCustomerLoan.findById(assignment.loanRef).lean();
+    const customerPayload = buildAdminCustomerShape(assignment, loan);
+
+    const existingSession = await RecoverySession.findOne({
+      adminAssignmentId: assignment._id,
+      $or: [{ agentId }, { staffId: agentStr }],
+      status: 'ACTIVE'
+    });
+
+    if (existingSession) {
+      if (assignment.status !== 'In Progress') {
+        assignment.status = 'In Progress';
+        await assignment.save();
+      }
+      return res.status(200).json({
+        success: true,
+        message: 'Resuming active recovery session for this assignment.',
+        isExisting: true,
+        customer: customerPayload,
+        session: existingSession
+      });
+    }
+
+    const sessionId = `SESS-${Date.now()}-${uuidv4().substring(0, 8)}`;
+    const newSession = await RecoverySession.create({
+      sessionId,
+      agentId,
+      staffId: agentId,
+      adminAssignmentId: assignment._id,
+      adminLoanRef: assignment.loanRef,
+      customerRefId: customerPayload.customerId,
+      customerName: customerPayload.customerName,
+      area: customerPayload.location,
+      startTime: new Date(),
+      status: 'ACTIVE',
+      outcome: 'PENDING',
+      deviceSessionId: deviceSessionId || ''
+    });
+
+    assignment.status = 'In Progress';
+    await assignment.save();
+
+    return res.status(200).json({
+      success: true,
+      message: 'Recovery lock acquired successfully.',
+      customer: customerPayload,
+      session: newSession
+    });
+  } catch (error) {
+    console.error('startAdminTaskRecovery error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to start recovery for assignment.' });
   }
 };

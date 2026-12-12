@@ -178,9 +178,12 @@ export default function TasksScreen({ navigation }) {
   // Start Recovery Action (Stage 1 Initiation)
   const handleStartRecovery = async (customer) => {
     stopVoicePlayback();
-    setActionLoadingId(customer.customerId);
+    setActionLoadingId(customer.adminAssignmentId || customer.customerId);
     try {
-      const res = await apiPost(`/tasks/${customer.customerId}/start`, {});
+      const startEndpoint = customer.isAdminTask && customer.adminAssignmentId
+        ? `/tasks/admin/${customer.adminAssignmentId}/start`
+        : `/tasks/${customer.customerId}/start`;
+      const res = await apiPost(startEndpoint, {});
       if (res && res.success) {
         // Navigate to existing StartRecovery transport selection screen
         navigation.navigate('StartRecovery', {
@@ -188,6 +191,10 @@ export default function TasksScreen({ navigation }) {
           customerId: customer.customerId,
           sessionId: res.session?.sessionId,
           area: customer.location || customer.area || '',
+          ...(customer.isAdminTask ? {
+            adminAssignmentId: customer.adminAssignmentId,
+            adminLoanRef: customer.adminLoanRef,
+          } : {}),
           plannedLocation: {
             name: customer.fullAddress || customer.location || 'Customer Location',
             latitude: customer.latitude || 0,
@@ -217,6 +224,7 @@ export default function TasksScreen({ navigation }) {
 
   // Task-level End Recovery Action (Stage 2 Completion)
   const handleEndRecoveryTask = async (customer) => {
+    if (customer?.isAdminTask) return;
     stopVoicePlayback();
     Alert.alert(
       'Complete Task',
@@ -512,7 +520,7 @@ export default function TasksScreen({ navigation }) {
               ) : (
                 assignedTasks.map((cust) => {
                   const isChecked = selectedCustomerIds.includes(cust.customerId);
-                  const isBusy = actionLoadingId === cust.customerId;
+                  const isBusy = actionLoadingId === (cust.adminAssignmentId || cust.customerId);
 
                   // Recovery Status Badge styling
                   let statusLabel = 'ASSIGNED';
@@ -540,7 +548,7 @@ export default function TasksScreen({ navigation }) {
                   }
 
                   return (
-                    <View key={cust.customerId} style={styles.customerCard}>
+                    <View key={cust.adminAssignmentId || cust.customerId} style={styles.customerCard}>
                       <View style={styles.cardMainRow}>
                         {/* Checkbox for visit planning */}
                         <TouchableOpacity
@@ -560,6 +568,9 @@ export default function TasksScreen({ navigation }) {
                           <View style={styles.customerHeaderRow}>
                             <Text style={styles.customerName}>{cust.customerName}</Text>
                           </View>
+                          {cust.isAdminTask && cust.customerId ? (
+                            <Text style={styles.completedIdSub}>Loan ID: {cust.customerId}</Text>
+                          ) : null}
 
                           <View style={[styles.statusBadge, { backgroundColor: statusBg }]}>
                             <Text style={[styles.statusBadgeText, { color: statusColor }]}>
@@ -578,16 +589,20 @@ export default function TasksScreen({ navigation }) {
                           </TouchableOpacity>
 
                           {/* Full Address */}
-                          <View style={styles.infoRow}>
-                            <Ionicons name="location-outline" size={14} color="#64748B" style={{ marginRight: 6, marginTop: 2 }} />
-                            <Text style={styles.addressText}>{cust.fullAddress}</Text>
-                          </View>
+                          {!!(cust.fullAddress || cust.location) && (
+                            <View style={styles.infoRow}>
+                              <Ionicons name="location-outline" size={14} color="#64748B" style={{ marginRight: 6, marginTop: 2 }} />
+                              <Text style={styles.addressText}>{cust.fullAddress || cust.location}</Text>
+                            </View>
+                          )}
 
                           {/* Locality Tag */}
-                          <View style={styles.localityTag}>
-                            <Ionicons name="business-outline" size={12} color="#7C3AED" style={{ marginRight: 4 }} />
-                            <Text style={styles.localityTagText}>{cust.location || cust.area || 'Bangalore'}</Text>
-                          </View>
+                          {!!(cust.location || cust.area || !cust.isAdminTask) && (
+                            <View style={styles.localityTag}>
+                              <Ionicons name="business-outline" size={12} color="#7C3AED" style={{ marginRight: 4 }} />
+                              <Text style={styles.localityTagText}>{cust.location || cust.area || 'Bangalore'}</Text>
+                            </View>
+                          )}
                         </View>
                       </View>
 

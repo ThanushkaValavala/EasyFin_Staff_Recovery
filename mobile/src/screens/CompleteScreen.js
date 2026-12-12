@@ -1000,6 +1000,12 @@ export default function CompleteScreen({ route, navigation }) {
             assignmentId: session?.assignmentId,
             customerId: session?.customerId,
             loanId: session?.loanId,
+            ...(session?.adminAssignmentId || route?.params?.adminAssignmentId
+              ? { adminAssignmentId: session?.adminAssignmentId || route?.params?.adminAssignmentId }
+              : {}),
+            ...(session?.adminLoanRef || route?.params?.adminLoanRef
+              ? { adminLoanRef: session?.adminLoanRef || route?.params?.adminLoanRef }
+              : {}),
             startTime: session?.startTime || session?.startedAt || new Date().toISOString(),
             endTime: new Date().toISOString(),
             status: 'COMPLETED',

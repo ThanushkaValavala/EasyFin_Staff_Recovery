@@ -388,8 +388,36 @@ function branchSlug(req) {
 }
 
 // POST /recovery/start-with-photo
+async function completeAdminAssignmentHook(session, models) {
+  try {
+    if (!session || !session.adminAssignmentId || !models || !models.AdminTaskAssignment) return;
+    const { AdminTaskAssignment } = models;
+    const staffFilter = session.staffId || session.agentId;
+    const assignmentId = session.adminAssignmentId;
+    const completedAt = session.endTime || new Date();
+
+    await AdminTaskAssignment.updateOne(
+      { _id: assignmentId, staffId: staffFilter },
+      { $set: { status: 'Completed', completedAt } }
+    );
+
+    if (session.customerMet === true && session.sessionId) {
+      await AdminTaskAssignment.updateOne(
+        {
+          _id: assignmentId,
+          staffId: staffFilter,
+          metSessionIds: { $ne: session.sessionId }
+        },
+        { $addToSet: { metSessionIds: session.sessionId } }
+      );
+    }
+  } catch (err) {
+    console.warn('[adminAssignment] completion hook error:', err.message);
+  }
+}
+
 exports.startWithPhoto = async (req, res) => {
-  const { RecoverySession, Assignment, Evidence, TrackingPoint, Staff } = req.models || {};
+  const { RecoverySession, Assignment, AdminTaskAssignment, Evidence, TrackingPoint, Staff } = req.models || {};
   let evidence = null;
   let session = null;
   try {
@@ -416,6 +444,36 @@ exports.startWithPhoto = async (req, res) => {
 
     const deviceSessionId = String(req.body.deviceSessionId || '').trim();
 
+    let adminAssignmentId = null;
+    let adminLoanRef = null;
+    const rawAdminAssignmentId = req.body.adminAssignmentId ? String(req.body.adminAssignmentId).trim() : '';
+    const rawAdminLoanRef = req.body.adminLoanRef ? String(req.body.adminLoanRef).trim() : '';
+    if (rawAdminAssignmentId) {
+      if (!mongoose.Types.ObjectId.isValid(rawAdminAssignmentId)) {
+        return fail(res, 400, 'Invalid adminAssignmentId.');
+      }
+      if (!AdminTaskAssignment) {
+        return fail(res, 503, 'Database models not initialized.');
+      }
+      const adminAsg = await AdminTaskAssignment.findOne({
+        _id: rawAdminAssignmentId,
+        staffId: agentId
+      }).lean();
+      if (!adminAsg) {
+        return fail(res, 404, 'Admin assignment not found.');
+      }
+      adminAssignmentId = adminAsg._id;
+      adminLoanRef = adminAsg.loanRef;
+    }
+    if (rawAdminLoanRef) {
+      if (!mongoose.Types.ObjectId.isValid(rawAdminLoanRef)) {
+        return fail(res, 400, 'Invalid adminLoanRef.');
+      }
+      if (!adminLoanRef) {
+        adminLoanRef = new mongoose.Types.ObjectId(rawAdminLoanRef);
+      }
+    }
+
     if (deviceSessionId) {
       const existing = await RecoverySession.findOne({ deviceSessionId });
       if (existing) {
@@ -431,9 +489,13 @@ exports.startWithPhoto = async (req, res) => {
       const matchSession = req.body.sessionId && active.sessionId === req.body.sessionId;
       const matchCust = (req.body.customerId || req.body.customerRefId) &&
         (active.customerRefId === req.body.customerId || active.customerRefId === req.body.customerRefId);
-      if (matchSession || matchCust) {
+      const matchAdminAsg = adminAssignmentId && active.adminAssignmentId &&
+        active.adminAssignmentId.toString() === adminAssignmentId.toString();
+      if (matchSession || matchCust || matchAdminAsg) {
         if (vehicleTypeRaw) active.vehicleType = vehicleTypeRaw;
         if (vehicleNumber) active.vehicleNumber = vehicleNumber;
+        if (adminAssignmentId && !active.adminAssignmentId) active.adminAssignmentId = adminAssignmentId;
+        if (adminLoanRef && !active.adminLoanRef) active.adminLoanRef = adminLoanRef;
         if (evidence) active.startSpeedometerEvidenceId = evidence.evidenceId;
         await active.save();
         return res.status(200).json({ success: true, message: 'Active recovery updated with transport details.', session: active });
@@ -496,7 +558,7 @@ exports.startWithPhoto = async (req, res) => {
 
     let customerRefId = String(req.body.customerRefId || '').trim();
     let customerName = String(req.body.customerName || '').trim();
-    if ((req.body.customerId || req.body.customerRefId) && req.models && req.models.Customer) {
+    if (!adminAssignmentId && (req.body.customerId || req.body.customerRefId) && req.models && req.models.Customer) {
       const searchTarget = req.body.customerId || req.body.customerRefId;
       const custObj = await req.models.Customer.findOne({
         $or: [
@@ -551,6 +613,8 @@ exports.startWithPhoto = async (req, res) => {
       startSpeedometerEvidenceId: evidence ? evidence.evidenceId : '',
       startLocation: rules.pickLocation(initialLocation),
       deviceSessionId,
+      ...(adminAssignmentId ? { adminAssignmentId } : {}),
+      ...(adminLoanRef ? { adminLoanRef } : {}),
       ...plannedFields,
     });
 
@@ -728,6 +792,7 @@ exports.finishSession = async (req, res) => {
     }
 
     await incrementAgentStats(agentId, session.distanceMeters, session, req.models);
+    await completeAdminAssignmentHook(session, req.models);
 
     return res.status(200).json({ success: true, message: 'Recovery submitted.', session });
   } catch (error) {
@@ -900,6 +965,7 @@ exports.finishSessionWalk = async (req, res) => {
     }
 
     await incrementAgentStats(agentId, session.distanceMeters, session, req.models);
+    await completeAdminAssignmentHook(session, req.models);
 
     return res.status(200).json({ success: true, message: 'Recovery submitted.', session });
   } catch (error) {
@@ -987,6 +1053,7 @@ exports.syncOfflineSession = async (req, res) => {
     if (existing) {
       console.log(`[voice] file received: ${hasVoice ? 'yes' : 'no'}, ${hasVoice ? (voiceFile.size || 0) : 0} bytes, ${hasVoice ? (voiceFile.mimetype || 'none') : 'none'}`);
       if (existing.status === 'COMPLETED') {
+        await completeAdminAssignmentHook(existing, req.models);
         return res.status(200).json({ success: true, alreadySynced: true, session: existing });
       }
 
@@ -1110,6 +1177,7 @@ exports.syncOfflineSession = async (req, res) => {
       }
 
       await incrementAgentStats(agentId, existing.distanceMeters, existing, req.models);
+      await completeAdminAssignmentHook(existing, req.models);
       return res.status(200).json({ success: true, session: existing });
     }
 
@@ -1198,6 +1266,24 @@ exports.syncOfflineSession = async (req, res) => {
     let customerId = body.customerId;
     let loanId = body.loanId;
 
+    let adminAssignmentId = null;
+    let adminLoanRef = null;
+    const rawSyncAdminAsgId = body.adminAssignmentId ? String(body.adminAssignmentId).trim() : '';
+    const rawSyncAdminLoanRef = body.adminLoanRef ? String(body.adminLoanRef).trim() : '';
+    if (rawSyncAdminAsgId && mongoose.Types.ObjectId.isValid(rawSyncAdminAsgId) && req.models && req.models.AdminTaskAssignment) {
+      const adminAsg = await req.models.AdminTaskAssignment.findOne({
+        _id: rawSyncAdminAsgId,
+        staffId: agentId
+      }).lean();
+      if (adminAsg) {
+        adminAssignmentId = adminAsg._id;
+        adminLoanRef = adminAsg.loanRef;
+      }
+    }
+    if (!adminLoanRef && rawSyncAdminLoanRef && mongoose.Types.ObjectId.isValid(rawSyncAdminLoanRef)) {
+      adminLoanRef = new mongoose.Types.ObjectId(rawSyncAdminLoanRef);
+    }
+
     if (!mongoose.Types.ObjectId.isValid(assignmentId)) {
       const fallback = await Assignment.findOne({ $or: [{ agentId }, { staffId }] }).lean();
       if (fallback) {
@@ -1276,6 +1362,8 @@ exports.syncOfflineSession = async (req, res) => {
       startLocation: rules.pickLocation(startLoc),
       endLocation: rules.pickLocation(endLoc),
       area: body.area || '',
+      ...(adminAssignmentId ? { adminAssignmentId } : {}),
+      ...(adminLoanRef ? { adminLoanRef } : {}),
       ...createPayload,
     });
 
@@ -1308,6 +1396,7 @@ exports.syncOfflineSession = async (req, res) => {
     }
 
     await incrementAgentStats(agentId, session.distanceMeters, session, req.models);
+    await completeAdminAssignmentHook(session, req.models);
 
     return res.status(201).json({ success: true, session });
   } catch (error) {

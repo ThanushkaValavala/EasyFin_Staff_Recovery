@@ -6,6 +6,8 @@ const recoverySessionSchema = new mongoose.Schema(
     agentId: { type: mongoose.Schema.Types.Mixed, ref: 'Staff', required: true, index: true },
     staffId: { type: mongoose.Schema.Types.Mixed, ref: 'Staff', index: true }, // backward-compatibility
     assignmentId: { type: mongoose.Schema.Types.Mixed, ref: 'Assignment', index: true },
+    adminAssignmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'AdminTaskAssignment', index: true },
+    adminLoanRef: { type: mongoose.Schema.Types.ObjectId, ref: 'AdminCustomerLoan', index: true },
     customerId: { type: mongoose.Schema.Types.Mixed, ref: 'Customer' },
     customerRefId: { type: String, default: '', index: true },
     customerName: { type: String, default: '' },
