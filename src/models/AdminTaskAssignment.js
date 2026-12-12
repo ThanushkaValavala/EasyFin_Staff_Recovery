@@ -41,6 +41,9 @@ const adminTaskAssignmentSchema = new mongoose.Schema(
       default: 'Assigned',
       trim: true,
     },
+    round: {
+      type: Number,
+    },
     metSessionIds: {
       type: [String],
       default: [],

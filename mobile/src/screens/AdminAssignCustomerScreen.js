@@ -25,6 +25,8 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
   const [agents, setAgents] = useState([]);
   const [agentsLoading, setAgentsLoading] = useState(false);
   const [agentsError, setAgentsError] = useState('');
+  const [roundInfo, setRoundInfo] = useState(null);
+  const [agentsMessage, setAgentsMessage] = useState('');
 
   const handleAuthError = useCallback(async () => {
     await SecureStore.deleteItemAsync('adminToken');
@@ -58,6 +60,20 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
     try {
       const res = await adminApiGet(`/admin/assign-tasks/${loanId}/available-agents`);
       setAgents(Array.isArray(res?.agents) ? res.agents : []);
+      setAgentsMessage(typeof res?.message === 'string' ? res.message : '');
+      if (
+        Number.isFinite(res?.round) &&
+        Number.isFinite(res?.assignedInRound) &&
+        Number.isFinite(res?.totalActiveAgents)
+      ) {
+        setRoundInfo({
+          round: res.round,
+          assignedInRound: res.assignedInRound,
+          totalActiveAgents: res.totalActiveAgents,
+        });
+      } else {
+        setRoundInfo(null);
+      }
     } catch (e) {
       if (e.status === 401 || e.status === 403) {
         await handleAuthError();
@@ -169,6 +185,11 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
           {showAgents ? (
             <View style={styles.agentsSection}>
               <Text style={styles.sectionTitle}>Available Agents</Text>
+              {roundInfo ? (
+                <Text style={styles.roundCaption}>
+                  Round {roundInfo.round}: {roundInfo.assignedInRound} of {roundInfo.totalActiveAgents} agents assigned
+                </Text>
+              ) : null}
 
               {agentsLoading ? (
                 <View style={styles.inlineCenter}>
@@ -186,7 +207,7 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
                 <View style={styles.emptyCard}>
                   <Ionicons name="checkmark-done-circle-outline" size={32} color="#64748B" />
                   <Text style={styles.emptyText}>
-                    All agents are already assigned to this customer.
+                    {agentsMessage || 'All agents are already assigned to this customer.'}
                   </Text>
                 </View>
               ) : (
@@ -369,6 +390,13 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: '#0F172A',
+    marginBottom: 12,
+  },
+  roundCaption: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#64748B',
+    marginTop: -6,
     marginBottom: 12,
   },
   emptyCard: {
