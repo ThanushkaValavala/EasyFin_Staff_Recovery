@@ -78,10 +78,21 @@ export default function AdminRecoveryTasksScreen({ navigation }) {
       </View>
 
       <View style={styles.actionsRow}>
-        {/* Recovery Status: display only, not pressable */}
-        <View style={[styles.actionBtn, styles.statusBtn]}>
+        {/* Recovery Status */}
+        <TouchableOpacity
+          style={[styles.actionBtn, styles.statusBtn]}
+          onPress={() =>
+            navigation.navigate('AdminRecoveryStatus', {
+              taskId: item._id,
+              customerName: item.name || '',
+              memberId: item.memberId || '',
+            })
+          }
+          activeOpacity={0.75}
+          accessibilityLabel={`Recovery status for ${item.name || 'customer'}`}
+        >
           <Ionicons name="trending-up-outline" size={18} color="#16A34A" />
-        </View>
+        </TouchableOpacity>
 
         {/* Loan Details */}
         <TouchableOpacity

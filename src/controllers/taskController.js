@@ -1231,6 +1231,55 @@ async function getCompletedAdminTasks(req, res) {
 }
 
 /**
+ * GET /api/v1/tasks/admin/:assignmentId
+ * Returns assignment summary and AdminCustomerLoan details (excluding weekly staff/assignment fields)
+ * for the authenticated staff member in their branch. Does not depend on USE_ADMIN_TASK_ASSIGNMENTS.
+ */
+exports.getAdminTaskDetail = async (req, res) => {
+  try {
+    const { AdminTaskAssignment, AdminCustomerLoan } = req.models || {};
+    if (!AdminTaskAssignment || !AdminCustomerLoan) {
+      return res.status(503).json({ success: false, message: 'Database models not initialized.' });
+    }
+
+    const { assignmentId } = req.params;
+    if (!assignmentId || !/^[0-9a-fA-F]{24}$/.test(assignmentId) || !mongoose.Types.ObjectId.isValid(assignmentId)) {
+      return res.status(400).json({ success: false, message: 'Invalid assignment ID.' });
+    }
+
+    const assignment = await AdminTaskAssignment.findOne({
+      _id: assignmentId,
+      staffId: req.agent._id,
+    }).lean();
+
+    if (!assignment) {
+      return res.status(404).json({ success: false, message: 'Assignment not found.' });
+    }
+
+    const loan = await AdminCustomerLoan.findById(assignment.loanRef)
+      .select('-week1StaffName -week1 -week1Status -week2StaffName -week2 -week2Status -week3StaffName -week3 -week3Status -week4StaffName -week4 -week4Status')
+      .lean();
+
+    if (!loan) {
+      return res.status(404).json({ success: false, message: 'Loan record not found.' });
+    }
+
+    return res.status(200).json({
+      success: true,
+      assignment: {
+        _id: assignment._id,
+        status: assignment.status || 'Assigned',
+        employeeId: assignment.employeeId || '',
+      },
+      loan,
+    });
+  } catch (error) {
+    console.error('getAdminTaskDetail error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to load task details.' });
+  }
+};
+
+/**
  * POST /api/v1/tasks/admin/:assignmentId/start
  * Starts or resumes an ACTIVE RecoverySession for an AdminTaskAssignment
  */

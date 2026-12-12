@@ -36,7 +36,10 @@ export default function AdminAssignConfirmScreen({ navigation, route }) {
       redirectTimerRef.current = null;
     }
     setShowSuccess(false);
-    navigation.navigate('AdminAssignTasks');
+    navigation.reset({
+      index: 1,
+      routes: [{ name: 'AdminDashboard' }, { name: 'AdminAssignTasks' }],
+    });
   };
 
   const handleConfirm = async () => {

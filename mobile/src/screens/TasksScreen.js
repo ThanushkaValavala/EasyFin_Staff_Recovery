@@ -519,6 +519,44 @@ export default function TasksScreen({ navigation }) {
                 </View>
               ) : (
                 assignedTasks.map((cust) => {
+                  if (cust.isAdminTask) {
+                    const assignmentId = cust.adminAssignmentId || cust.id;
+                    const displayName = (cust.customerName && String(cust.customerName).trim()) || '-';
+                    const displayMemberId = (cust.customerId && String(cust.customerId).trim()) || '-';
+                    const displayPhone = (cust.phoneNumber && String(cust.phoneNumber).trim()) || '-';
+                    const displayLocation = (cust.location && String(cust.location).trim()) || '-';
+
+                    return (
+                      <TouchableOpacity
+                        key={assignmentId}
+                        style={styles.customerCard}
+                        activeOpacity={0.78}
+                        onPress={() =>
+                          navigation.navigate('StaffAdminTaskDetails', {
+                            assignmentId,
+                            customer: cust,
+                          })
+                        }
+                      >
+                        <View style={styles.adminTaskCardRow}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.customerName}>{displayName}</Text>
+                            <Text style={styles.completedIdSub}>Loan ID: {displayMemberId}</Text>
+                            <View style={styles.infoRow}>
+                              <Ionicons name="call" size={14} color="#7C3AED" style={{ marginRight: 6 }} />
+                              <Text style={styles.phoneText}>{displayPhone}</Text>
+                            </View>
+                            <View style={styles.infoRow}>
+                              <Ionicons name="location-outline" size={14} color="#64748B" style={{ marginRight: 6, marginTop: 2 }} />
+                              <Text style={styles.addressText}>{displayLocation}</Text>
+                            </View>
+                          </View>
+                          <Ionicons name="chevron-forward" size={20} color="#94A3B8" />
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  }
+
                   const isChecked = selectedCustomerIds.includes(cust.customerId);
                   const isBusy = actionLoadingId === (cust.adminAssignmentId || cust.customerId);
 
@@ -1067,6 +1105,7 @@ const styles = StyleSheet.create({
     shadowRadius: 6
   },
   cardMainRow: { flexDirection: 'row', alignItems: 'flex-start' },
+  adminTaskCardRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   checkboxContainer: { marginRight: 12, marginTop: 2 },
   customerHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   customerName: { fontSize: 17, fontWeight: '800', color: '#0F172A' },
