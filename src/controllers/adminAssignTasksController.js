@@ -1,12 +1,10 @@
 const mongoose = require('mongoose');
 
-const ROUND_STATE_KEY = 'assignmentRound';
-
 function isValidObjectId(id) {
   return Boolean(
     id &&
-      /^[0-9a-fA-F]{24}$/.test(String(id)) &&
-      mongoose.Types.ObjectId.isValid(String(id))
+    /^[0-9a-fA-F]{24}$/.test(String(id)) &&
+    mongoose.Types.ObjectId.isValid(String(id))
   );
 }
 
@@ -87,8 +85,8 @@ exports.getAvailableAgents = async (req, res) => {
       });
     }
 
-    const { AdminCustomerLoan, AdminTaskAssignment, AdminAssignmentRound, Staff } = req.models || {};
-    if (!AdminCustomerLoan || !AdminTaskAssignment || !AdminAssignmentRound || !Staff) {
+    const { AdminCustomerLoan, AdminTaskAssignment, Staff } = req.models || {};
+    if (!AdminCustomerLoan || !AdminTaskAssignment || !Staff) {
       return res.status(503).json({
         success: false,
         message: 'Database service unavailable for this branch.',
@@ -103,59 +101,32 @@ exports.getAvailableAgents = async (req, res) => {
       });
     }
 
-    const [existingAssignments, activeAgents, roundDoc] = await Promise.all([
+    const [existingAssignments, activeAgents] = await Promise.all([
       AdminTaskAssignment.find({ loanRef: loan._id }).select('staffId').lean(),
       Staff.find({ isActive: true, role: 'field_officer' })
         .select('_id name employeeId')
         .sort({ name: 1 })
         .lean(),
-      AdminAssignmentRound.findOne({ key: ROUND_STATE_KEY }).lean(),
     ]);
 
     const totalActiveAgents = activeAgents.length;
-    const storedRound =
-      roundDoc && Number.isFinite(roundDoc.currentRound) ? roundDoc.currentRound : 1;
-    const roundAssignedSet = new Set(
-      (roundDoc && Array.isArray(roundDoc.assignedStaffIds) ? roundDoc.assignedStaffIds : []).map(
-        (id) => String(id)
-      )
-    );
-
-    const remainingInStoredRound = activeAgents.filter(
-      (a) => !roundAssignedSet.has(String(a._id))
-    );
-    const isRoundComplete = totalActiveAgents > 0 && remainingInStoredRound.length === 0;
-
-    const effectiveRound = isRoundComplete ? storedRound + 1 : storedRound;
-    const effectiveRemaining = isRoundComplete ? activeAgents : remainingInStoredRound;
-    const assignedInRound = isRoundComplete
-      ? 0
-      : totalActiveAgents - remainingInStoredRound.length;
-
     const customerAssignedSet = new Set(existingAssignments.map((a) => String(a.staffId)));
-    const eligibleAgents = effectiveRemaining.filter(
-      (a) => !customerAssignedSet.has(String(a._id))
-    );
 
     const response = {
       success: true,
-      agents: eligibleAgents.map((a) => ({
+      agents: activeAgents.map((a) => ({
         _id: a._id,
         name: a.name || '',
         employeeId: a.employeeId || '',
+        alreadyAssignedToThisLoan: customerAssignedSet.has(String(a._id)),
       })),
-      round: effectiveRound,
-      assignedInRound,
+      round: 1,
+      assignedInRound: 0,
       totalActiveAgents,
     };
 
-    if (eligibleAgents.length === 0) {
-      response.message =
-        totalActiveAgents === 0
-          ? 'No active field agents available in this branch.'
-          : assignedInRound === 0
-          ? 'All agents are already assigned to this customer.'
-          : 'No eligible agents remaining in the current round for this customer.';
+    if (activeAgents.length === 0) {
+      response.message = 'No active field agents available in this branch.';
     }
 
     return res.status(200).json(response);
@@ -191,20 +162,19 @@ exports.assignTask = async (req, res) => {
       });
     }
 
-    const { AdminCustomerLoan, AdminTaskAssignment, AdminAssignmentRound, Staff } = req.models || {};
-    if (!AdminCustomerLoan || !AdminTaskAssignment || !AdminAssignmentRound || !Staff) {
+    const { AdminCustomerLoan, AdminTaskAssignment, Staff } = req.models || {};
+    if (!AdminCustomerLoan || !AdminTaskAssignment || !Staff) {
       return res.status(503).json({
         success: false,
         message: 'Database service unavailable for this branch.',
       });
     }
 
-    const [loan, staff, activeAgents] = await Promise.all([
+    const [loan, staff] = await Promise.all([
       AdminCustomerLoan.findById(loanId).select('_id memberId').lean(),
       Staff.findOne({ _id: staffId, isActive: true, role: 'field_officer' })
         .select('_id name employeeId')
         .lean(),
-      Staff.find({ isActive: true, role: 'field_officer' }).select('_id').lean(),
     ]);
 
     if (!loan) {
@@ -232,93 +202,7 @@ exports.assignTask = async (req, res) => {
       });
     }
 
-    await Promise.all([AdminTaskAssignment.init(), AdminAssignmentRound.init()]);
-
-    try {
-      await AdminAssignmentRound.updateOne(
-        { key: ROUND_STATE_KEY },
-        { $setOnInsert: { key: ROUND_STATE_KEY, currentRound: 1, assignedStaffIds: [] } },
-        { upsert: true }
-      );
-    } catch (upsertErr) {
-      if (!upsertErr || upsertErr.code !== 11000) {
-        throw upsertErr;
-      }
-    }
-
-    let claimedRound = null;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const roundState = await AdminAssignmentRound.findOne({ key: ROUND_STATE_KEY }).lean();
-      if (!roundState) {
-        continue;
-      }
-
-      const roundAssignedSet = new Set(
-        (Array.isArray(roundState.assignedStaffIds) ? roundState.assignedStaffIds : []).map((id) =>
-          String(id)
-        )
-      );
-      const isRoundComplete =
-        activeAgents.length > 0 && activeAgents.every((a) => roundAssignedSet.has(String(a._id)));
-
-      if (!isRoundComplete) {
-        if (roundAssignedSet.has(String(staff._id))) {
-          return res.status(409).json({
-            success: false,
-            message: 'This agent has already been assigned in the current round.',
-          });
-        }
-
-        const claimed = await AdminAssignmentRound.findOneAndUpdate(
-          {
-            key: ROUND_STATE_KEY,
-            currentRound: roundState.currentRound,
-            assignedStaffIds: { $ne: staff._id },
-          },
-          { $addToSet: { assignedStaffIds: staff._id } },
-          { new: true }
-        ).lean();
-
-        if (claimed) {
-          claimedRound = claimed.currentRound;
-          break;
-        }
-
-        const latest = await AdminAssignmentRound.findOne({ key: ROUND_STATE_KEY }).lean();
-        if (latest && latest.currentRound === roundState.currentRound) {
-          return res.status(409).json({
-            success: false,
-            message: 'This agent has already been assigned in the current round.',
-          });
-        }
-      } else {
-        const claimed = await AdminAssignmentRound.findOneAndUpdate(
-          {
-            key: ROUND_STATE_KEY,
-            currentRound: roundState.currentRound,
-          },
-          {
-            $set: {
-              currentRound: roundState.currentRound + 1,
-              assignedStaffIds: [staff._id],
-            },
-          },
-          { new: true }
-        ).lean();
-
-        if (claimed) {
-          claimedRound = claimed.currentRound;
-          break;
-        }
-      }
-    }
-
-    if (claimedRound === null) {
-      return res.status(409).json({
-        success: false,
-        message: 'This agent is not eligible in the current round.',
-      });
-    }
+    await AdminTaskAssignment.init();
 
     let assignment;
     try {
@@ -331,15 +215,9 @@ exports.assignTask = async (req, res) => {
         assignedBy: req.admin._id,
         assignedByName: req.admin.name || req.admin.phone || 'Admin',
         status: 'Assigned',
-        round: claimedRound,
         metSessionIds: [],
       });
     } catch (createErr) {
-      await AdminAssignmentRound.updateOne(
-        { key: ROUND_STATE_KEY, currentRound: claimedRound },
-        { $pull: { assignedStaffIds: staff._id } }
-      ).catch(() => {});
-
       if (createErr && createErr.code === 11000) {
         return res.status(409).json({
           success: false,

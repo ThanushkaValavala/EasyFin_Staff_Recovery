@@ -25,7 +25,6 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
   const [agents, setAgents] = useState([]);
   const [agentsLoading, setAgentsLoading] = useState(false);
   const [agentsError, setAgentsError] = useState('');
-  const [roundInfo, setRoundInfo] = useState(null);
   const [agentsMessage, setAgentsMessage] = useState('');
 
   const handleAuthError = useCallback(async () => {
@@ -61,19 +60,6 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
       const res = await adminApiGet(`/admin/assign-tasks/${loanId}/available-agents`);
       setAgents(Array.isArray(res?.agents) ? res.agents : []);
       setAgentsMessage(typeof res?.message === 'string' ? res.message : '');
-      if (
-        Number.isFinite(res?.round) &&
-        Number.isFinite(res?.assignedInRound) &&
-        Number.isFinite(res?.totalActiveAgents)
-      ) {
-        setRoundInfo({
-          round: res.round,
-          assignedInRound: res.assignedInRound,
-          totalActiveAgents: res.totalActiveAgents,
-        });
-      } else {
-        setRoundInfo(null);
-      }
     } catch (e) {
       if (e.status === 401 || e.status === 403) {
         await handleAuthError();
@@ -185,11 +171,6 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
           {showAgents ? (
             <View style={styles.agentsSection}>
               <Text style={styles.sectionTitle}>Available Agents</Text>
-              {roundInfo ? (
-                <Text style={styles.roundCaption}>
-                  Round {roundInfo.round}: {roundInfo.assignedInRound} of {roundInfo.totalActiveAgents} agents assigned
-                </Text>
-              ) : null}
 
               {agentsLoading ? (
                 <View style={styles.inlineCenter}>
@@ -205,35 +186,49 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
                 </View>
               ) : agents.length === 0 ? (
                 <View style={styles.emptyCard}>
-                  <Ionicons name="checkmark-done-circle-outline" size={32} color="#64748B" />
+                  <Ionicons name="people-outline" size={32} color="#64748B" />
                   <Text style={styles.emptyText}>
-                    {agentsMessage || 'All agents are already assigned to this customer.'}
+                    {agentsMessage || 'No active field agents available in this branch.'}
                   </Text>
                 </View>
               ) : (
-                agents.map((agent) => (
-                  <View key={String(agent._id)} style={styles.agentCard}>
-                    <View style={styles.agentInfo}>
-                      <Text style={styles.agentName}>{agent.name || '-'}</Text>
-                      <Text style={styles.agentId}>
-                        Employee ID: {agent.employeeId || '-'}
-                      </Text>
-                    </View>
-                    <TouchableOpacity
-                      style={styles.agentAssignBtn}
-                      onPress={() =>
-                        navigation.navigate('AdminAssignConfirm', {
-                          customer,
-                          branch,
-                          agent,
-                        })
-                      }
-                      activeOpacity={0.8}
+                agents.map((agent) => {
+                  const isAlreadyAssigned = Boolean(agent.alreadyAssignedToThisLoan);
+                  return (
+                    <View
+                      key={String(agent._id)}
+                      style={[styles.agentCard, isAlreadyAssigned && styles.agentCardDisabled]}
                     >
-                      <Text style={styles.agentAssignBtnText}>Assign</Text>
-                    </TouchableOpacity>
-                  </View>
-                ))
+                      <View style={styles.agentInfo}>
+                        <Text style={[styles.agentName, isAlreadyAssigned && styles.agentNameDisabled]}>
+                          {agent.name || '-'}
+                        </Text>
+                        <Text style={styles.agentId}>
+                          Employee ID: {agent.employeeId || '-'}
+                        </Text>
+                      </View>
+                      {isAlreadyAssigned ? (
+                        <View style={styles.alreadyAssignedBadge}>
+                          <Text style={styles.alreadyAssignedBadgeText}>Already assigned</Text>
+                        </View>
+                      ) : (
+                        <TouchableOpacity
+                          style={styles.agentAssignBtn}
+                          onPress={() =>
+                            navigation.navigate('AdminAssignConfirm', {
+                              customer,
+                              branch,
+                              agent,
+                            })
+                          }
+                          activeOpacity={0.8}
+                        >
+                          <Text style={styles.agentAssignBtnText}>Assign</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  );
+                })
               )}
             </View>
           ) : null}
@@ -392,13 +387,6 @@ const styles = StyleSheet.create({
     color: '#0F172A',
     marginBottom: 12,
   },
-  roundCaption: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#64748B',
-    marginTop: -6,
-    marginBottom: 12,
-  },
   emptyCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
@@ -424,6 +412,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
+  agentCardDisabled: {
+    backgroundColor: '#F8FAFC',
+    borderColor: '#E2E8F0',
+  },
   agentInfo: {
     flex: 1,
     marginRight: 12,
@@ -432,6 +424,22 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: '#0F172A',
+  },
+  agentNameDisabled: {
+    color: '#64748B',
+  },
+  alreadyAssignedBadge: {
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  alreadyAssignedBadgeText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#64748B',
   },
   agentId: {
     fontSize: 12,
