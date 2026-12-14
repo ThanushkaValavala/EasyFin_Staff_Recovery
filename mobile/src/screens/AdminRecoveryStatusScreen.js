@@ -137,6 +137,12 @@ function WeekSection({ week, isLast }) {
               ) : week.paymentStatus === 'PARTIALLY_PAID' ? (
                 <>
                   <WeekRowLine iconName="wallet-outline" text="Partially paid" />
+                  {week.amountPaid !== null && week.amountPaid !== undefined ? (
+                    <WeekRowLine
+                      iconName="currency-inr"
+                      text={`Amount paid: ${formatAmountValue(week.amountPaid)}`}
+                    />
+                  ) : null}
                   {week.customerFollowUpDate ? (
                     <WeekRowLine
                       iconName="calendar-outline"

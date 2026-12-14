@@ -9,6 +9,112 @@ function isValidObjectId(id) {
 }
 
 /**
+ * GET /api/v1/admin/assign-tasks/customers
+ * Returns all customers registered under the authenticated admin's branch.
+ */
+exports.listAssignCustomers = async (req, res) => {
+  try {
+    const { AdminCustomerLoan } = req.models || {};
+    if (!AdminCustomerLoan) {
+      return res.status(503).json({
+        success: false,
+        message: 'Database service unavailable for this branch.',
+      });
+    }
+
+    const customers = await AdminCustomerLoan.find({})
+      .select('_id name memberId location mobileNo')
+      .sort({ memberId: 1 })
+      .lean();
+
+    return res.status(200).json({
+      success: true,
+      branch: req.branch,
+      count: customers.length,
+      customers: customers.map((c) => ({
+        _id: c._id,
+        name: c.name || '',
+        memberId: c.memberId || '',
+        location: c.location || '',
+        mobileNo: c.mobileNo || '',
+      })),
+    });
+  } catch (err) {
+    console.error('[adminAssignTasks] listAssignCustomers error:', err.message);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to load branch customers.',
+    });
+  }
+};
+
+/**
+ * GET /api/v1/admin/assign-tasks/history
+ * Returns all assignment history records for the authenticated admin's branch,
+ * enriched with customer name and Loan ID (memberId).
+ */
+exports.listAllAssignHistory = async (req, res) => {
+  try {
+    const { AdminCustomerLoan, AdminTaskAssignment } = req.models || {};
+    if (!AdminCustomerLoan || !AdminTaskAssignment) {
+      return res.status(503).json({
+        success: false,
+        message: 'Database service unavailable for this branch.',
+      });
+    }
+
+    const records = await AdminTaskAssignment.find({})
+      .sort({ createdAt: -1, _id: -1 })
+      .lean();
+
+    const loanIds = Array.from(
+      new Set(records.map((r) => (r.loanRef ? String(r.loanRef) : '')).filter(Boolean))
+    );
+
+    const loanMap = new Map();
+    if (loanIds.length > 0) {
+      const loans = await AdminCustomerLoan.find({ _id: { $in: loanIds } })
+        .select('_id name memberId location')
+        .lean();
+      for (const loan of loans) {
+        loanMap.set(String(loan._id), loan);
+      }
+    }
+
+    const assignments = records.map((r) => {
+      const loan = r.loanRef ? loanMap.get(String(r.loanRef)) : null;
+      return {
+        _id: r._id,
+        loanRef: r.loanRef,
+        customerName: (loan && loan.name) || '',
+        memberId: r.memberId || (loan && loan.memberId) || '',
+        location: (loan && loan.location) || '',
+        staffId: r.staffId,
+        staffName: r.staffName || '',
+        employeeId: r.employeeId || '',
+        staffPhone: r.staffPhone || '',
+        weekNumber: r.weekNumber || null,
+        assignedAt: r.createdAt,
+        assignedByName: r.assignedByName || '',
+        status: r.status || 'Assigned',
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      branch: req.branch,
+      assignments,
+    });
+  } catch (err) {
+    console.error('[adminAssignTasks] listAllAssignHistory error:', err.message);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to load assignment history.',
+    });
+  }
+};
+
+/**
  * GET /api/v1/admin/assign-tasks/:loanId/summary
  */
 exports.getAssignSummary = async (req, res) => {
