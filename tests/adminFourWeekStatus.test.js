@@ -273,18 +273,21 @@ describe('Admin Four-Week Recovery Status & Assignment Workflow', { timeout: 450
     assert.equal(w1.agent.phone, b1AgentA.phone || '');
     assert.equal(w1.outcome, 'Met');
     assert.equal(w1.paymentStatus, 'FULLY_PAID');
+    assert.equal(w1.amountPaid, 5000);
     assert.equal(w1.customerFollowUpDate, null);
     assert.equal(w1.agentFollowUpDate, null);
     assert.equal(w1.promisedAmount, null);
 
-    // Week 2: Completed, Met, Partially Paid, customer follow-up date + promised amount
+    // Week 2: Completed, Met, Partially Paid, actual amountPaid + customer follow-up date + promised amount
     assert.equal(w2.weekNumber, 2);
     assert.equal(w2.recoveryStatus, 'Completed');
     assert.equal(w2.agent.name, b1AgentA.name);
     assert.equal(w2.outcome, 'Met');
     assert.equal(w2.paymentStatus, 'PARTIALLY_PAID');
+    assert.equal(w2.amountPaid, 1500);
     assert.equal(w2.customerFollowUpDate, '2026-12-22');
     assert.equal(w2.promisedAmount, 2000);
+    assert.notEqual(w2.amountPaid, w2.promisedAmount);
     assert.equal(w2.agentFollowUpDate, null);
 
     // Week 3: Completed, Not Met, Agent B details, agent follow-up date, no payment details

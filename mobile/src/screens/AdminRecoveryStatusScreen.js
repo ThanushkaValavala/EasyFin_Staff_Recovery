@@ -49,10 +49,19 @@ function formatBoolValue(val) {
   return '-';
 }
 
+function formatAgentLabel(agent) {
+  const name = typeof agent?.name === 'string' ? agent.name.trim() : '';
+  const empId = typeof agent?.employeeId === 'string' ? agent.employeeId.trim() : '';
+  if (name && empId) return `${name} – ${empId}`;
+  if (name) return name;
+  if (empId) return empId;
+  return '-';
+}
+
 function SectionHeader({ icon, title }) {
   return (
     <View style={styles.sectionHeader}>
-      <Ionicons name={icon} size={15} color="#16A34A" />
+      <Ionicons name={icon} size={16} color="#15803D" />
       <Text style={styles.sectionTitle}>{title}</Text>
     </View>
   );
@@ -70,11 +79,13 @@ function DetailRow({ label, value, isLast = false }) {
 function WeekRowLine({ iconLib = 'mci', iconName, text }) {
   return (
     <View style={styles.weekDetailLine}>
-      {iconLib === 'ion' ? (
-        <Ionicons name={iconName} size={14} color="#0F172A" style={styles.weekDetailIcon} />
-      ) : (
-        <MaterialCommunityIcons name={iconName} size={14} color="#0F172A" style={styles.weekDetailIcon} />
-      )}
+      <View style={styles.weekDetailIconWrap}>
+        {iconLib === 'ion' ? (
+          <Ionicons name={iconName} size={16} color="#020617" />
+        ) : (
+          <MaterialCommunityIcons name={iconName} size={16} color="#020617" />
+        )}
+      </View>
       <Text style={styles.weekDetailText}>{text}</Text>
     </View>
   );
@@ -87,10 +98,7 @@ function getWeekHeaderStatus(week) {
   if (week.recoveryStatus === 'Completed') {
     return { label: 'Completed', isCompleted: true };
   }
-  if (week.recoveryStatus === 'In Progress') {
-    return { label: 'In Progress', isCompleted: false };
-  }
-  return { label: 'Not yet started', isCompleted: false };
+  return { label: null, isCompleted: false };
 }
 
 function WeekSection({ week, isLast }) {
@@ -102,9 +110,11 @@ function WeekSection({ week, isLast }) {
     <View style={[styles.weekBlock, !isLast && styles.weekBlockBorder]}>
       <View style={styles.weekHeaderRow}>
         <Text style={styles.weekTitle}>Week {week.weekNumber}</Text>
-        <Text style={[styles.weekStatusText, isCompleted ? styles.weekStatusCompleted : styles.weekStatusPending]}>
-          {statusLabel}
-        </Text>
+        {statusLabel ? (
+          <Text style={[styles.weekStatusText, isCompleted ? styles.weekStatusCompleted : styles.weekStatusPending]}>
+            {statusLabel}
+          </Text>
+        ) : null}
       </View>
 
       {!isAssigned ? (
@@ -113,30 +123,34 @@ function WeekSection({ week, isLast }) {
         <View style={styles.weekBody}>
           <WeekRowLine
             iconLib="ion"
-            iconName="person-outline"
-            text={`${agent.name || '-'} / ${agent.employeeId || '-'} / ${agent.phone || '-'}`}
+            iconName="person"
+            text={formatAgentLabel(agent)}
           />
-          <Text style={styles.weekPendingLine}>Assignment Status: Assigned</Text>
-          <Text style={styles.weekPendingLine}>
-            Recovery Status: {week.recoveryStatus === 'In Progress' ? 'In Progress' : 'Not yet started'}
-          </Text>
         </View>
       ) : (
         <View style={styles.weekBody}>
           <WeekRowLine
             iconLib="ion"
-            iconName="person-outline"
-            text={`${agent.name || '-'} / ${agent.employeeId || '-'} / ${agent.phone || '-'}`}
+            iconName="person"
+            text={formatAgentLabel(agent)}
           />
 
           {week.outcome === 'Met' ? (
             <>
-              <WeekRowLine iconName="handshake-outline" text="Customer was met" />
+              <WeekRowLine iconName="handshake" text="Customer was met" />
               {week.paymentStatus === 'FULLY_PAID' ? (
-                <WeekRowLine iconName="wallet-outline" text="Fully paid" />
+                <>
+                  <WeekRowLine iconName="wallet" text="Fully paid" />
+                  {week.amountPaid !== null && week.amountPaid !== undefined ? (
+                    <WeekRowLine
+                      iconName="currency-inr"
+                      text={`Amount paid: ${formatAmountValue(week.amountPaid)}`}
+                    />
+                  ) : null}
+                </>
               ) : week.paymentStatus === 'PARTIALLY_PAID' ? (
                 <>
-                  <WeekRowLine iconName="wallet-outline" text="Partially paid" />
+                  <WeekRowLine iconName="wallet" text="Partially paid" />
                   {week.amountPaid !== null && week.amountPaid !== undefined ? (
                     <WeekRowLine
                       iconName="currency-inr"
@@ -145,7 +159,7 @@ function WeekSection({ week, isLast }) {
                   ) : null}
                   {week.customerFollowUpDate ? (
                     <WeekRowLine
-                      iconName="calendar-outline"
+                      iconName="calendar"
                       text={`Follow-up date given by customer: ${formatDateValue(week.customerFollowUpDate)}`}
                     />
                   ) : null}
@@ -158,10 +172,10 @@ function WeekSection({ week, isLast }) {
                 </>
               ) : week.paymentStatus === 'NOT_PAID' ? (
                 <>
-                  <WeekRowLine iconName="wallet-outline" text="Money not paid" />
+                  <WeekRowLine iconName="wallet" text="Money not paid" />
                   {week.customerFollowUpDate ? (
                     <WeekRowLine
-                      iconName="calendar-outline"
+                      iconName="calendar"
                       text={`Follow-up date given by customer: ${formatDateValue(week.customerFollowUpDate)}`}
                     />
                   ) : null}
@@ -170,10 +184,10 @@ function WeekSection({ week, isLast }) {
             </>
           ) : week.outcome === 'Not Met' ? (
             <>
-              <WeekRowLine iconName="handshake-outline" text="Customer was not met" />
+              <WeekRowLine iconName="handshake" text="Customer was not met" />
               {week.agentFollowUpDate ? (
                 <WeekRowLine
-                  iconName="calendar-outline"
+                  iconName="calendar"
                   text={`Follow-up date given by agent: ${formatDateValue(week.agentFollowUpDate)}`}
                 />
               ) : null}
@@ -283,7 +297,7 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
           activeOpacity={0.75}
           accessibilityLabel="Back to recovery tasks"
         >
-          <Ionicons name="arrow-back" size={22} color="#0F172A" />
+          <Ionicons name="arrow-back" size={22} color="#020617" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Recovery Status</Text>
         <View style={styles.headerSpacer} />
@@ -305,7 +319,7 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
       ) : (
         <ScrollView contentContainerStyle={styles.scrollContent}>
           <View style={styles.card}>
-            <SectionHeader icon="person-outline" title="Customer" />
+            <SectionHeader icon="person" title="Customer" />
             <View style={styles.cardBody}>
               <DetailRow label="Customer Name" value={customerName || '-'} />
               <DetailRow label="Loan ID" value={memberId || '-'} isLast />
@@ -313,7 +327,7 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
           </View>
 
           <View style={styles.card}>
-            <SectionHeader icon="trending-up-outline" title="Status Summary" />
+            <SectionHeader icon="trending-up" title="Status Summary" />
             <View style={styles.cardBody}>
               {weeks.map((week, idx) => (
                 <WeekSection
@@ -340,7 +354,7 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
                   </>
                 ) : (
                   <>
-                    <Ionicons name="download-outline" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+                    <Ionicons name="download" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
                     <Text style={styles.downloadBtnText}>Download Form</Text>
                   </>
                 )}
@@ -568,8 +582,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 2,
   },
-  weekDetailIcon: {
-    marginRight: 7,
+  weekDetailIconWrap: {
+    width: 18,
+    marginRight: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   weekDetailText: {
     flex: 1,
