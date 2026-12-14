@@ -112,14 +112,25 @@ function DetailRow({ label, value, isLast = false, emphasize = false }) {
   );
 }
 
+function formatAgentLabel(agent) {
+  const name = typeof agent?.name === 'string' ? agent.name.trim() : '';
+  const empId = typeof agent?.employeeId === 'string' ? agent.employeeId.trim() : '';
+  if (name && empId) return `${name} - ${empId}`;
+  if (name) return name;
+  if (empId) return empId;
+  return '-';
+}
+
 function WeekRowLine({ iconLib = 'mci', iconName, text }) {
   return (
     <View style={styles.weekDetailLine}>
-      {iconLib === 'ion' ? (
-        <Ionicons name={iconName} size={14} color="#0F172A" style={styles.weekDetailIcon} />
-      ) : (
-        <MaterialCommunityIcons name={iconName} size={14} color="#0F172A" style={styles.weekDetailIcon} />
-      )}
+      <View style={styles.weekDetailIconWrap}>
+        {iconLib === 'ion' ? (
+          <Ionicons name={iconName} size={16} color="#020617" />
+        ) : (
+          <MaterialCommunityIcons name={iconName} size={16} color="#020617" />
+        )}
+      </View>
       <Text style={styles.weekDetailText}>{text}</Text>
     </View>
   );
@@ -158,30 +169,30 @@ function WeekSection({ week, isLast }) {
         <View style={styles.weekBody}>
           <WeekRowLine
             iconLib="ion"
-            iconName="person-outline"
-            text={`${agent.name || '-'} / ${agent.employeeId || '-'} / ${agent.phone || '-'}`}
+            iconName="person"
+            text={formatAgentLabel(agent)}
           />
           <Text style={styles.weekPendingLine}>Assignment Status: Assigned</Text>
           <Text style={styles.weekPendingLine}>
-            Recovery Status: {week.recoveryStatus === 'In Progress' ? 'In Progress' : 'Not yet started'}
+            Recovery Status: {week.recoveryStatus === 'In Progress' ? 'In Progress' : 'Not Yet Started'}
           </Text>
         </View>
       ) : (
         <View style={styles.weekBody}>
           <WeekRowLine
             iconLib="ion"
-            iconName="person-outline"
-            text={`${agent.name || '-'} / ${agent.employeeId || '-'} / ${agent.phone || '-'}`}
+            iconName="person"
+            text={formatAgentLabel(agent)}
           />
 
           {week.outcome === 'Met' ? (
             <>
-              <WeekRowLine iconName="handshake-outline" text="Customer was met" />
+              <WeekRowLine iconName="handshake" text="Customer was met" />
               {week.paymentStatus === 'FULLY_PAID' ? (
-                <WeekRowLine iconName="wallet-outline" text="Fully paid" />
+                <WeekRowLine iconName="wallet" text="Fully paid" />
               ) : week.paymentStatus === 'PARTIALLY_PAID' ? (
                 <>
-                  <WeekRowLine iconName="wallet-outline" text="Partially paid" />
+                  <WeekRowLine iconName="wallet" text="Partially paid" />
                   {week.amountPaid !== null && week.amountPaid !== undefined ? (
                     <WeekRowLine
                       iconName="currency-inr"
@@ -190,7 +201,7 @@ function WeekSection({ week, isLast }) {
                   ) : null}
                   {week.customerFollowUpDate ? (
                     <WeekRowLine
-                      iconName="calendar-outline"
+                      iconName="calendar"
                       text={`Follow-up date given by customer: ${formatDateValue(week.customerFollowUpDate)}`}
                     />
                   ) : null}
@@ -203,10 +214,10 @@ function WeekSection({ week, isLast }) {
                 </>
               ) : week.paymentStatus === 'NOT_PAID' ? (
                 <>
-                  <WeekRowLine iconName="wallet-outline" text="Money not paid" />
+                  <WeekRowLine iconName="wallet" text="Money not paid" />
                   {week.customerFollowUpDate ? (
                     <WeekRowLine
-                      iconName="calendar-outline"
+                      iconName="calendar"
                       text={`Follow-up date given by customer: ${formatDateValue(week.customerFollowUpDate)}`}
                     />
                   ) : null}
@@ -215,10 +226,10 @@ function WeekSection({ week, isLast }) {
             </>
           ) : week.outcome === 'Not Met' ? (
             <>
-              <WeekRowLine iconName="handshake-outline" text="Customer was not met" />
+              <WeekRowLine iconName="handshake" text="Customer was not met" />
               {week.agentFollowUpDate ? (
                 <WeekRowLine
-                  iconName="calendar-outline"
+                  iconName="calendar"
                   text={`Follow-up date given by agent: ${formatDateValue(week.agentFollowUpDate)}`}
                 />
               ) : null}
@@ -361,25 +372,6 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
     },
   ];
 
-  if (loan && !isMissingValue(loan.approxPendingRisk)) {
-    pendingRows.push({
-      label: 'Approx. Pending Risk',
-      value: formatINR(loan.approxPendingRisk),
-    });
-  }
-  if (loan && !isMissingValue(loan.latestCollectionDate)) {
-    pendingRows.push({
-      label: 'Latest Collection Date',
-      value: formatDate(loan.latestCollectionDate),
-    });
-  }
-  if (loan && !isMissingValue(loan.lastPaymentAmount)) {
-    pendingRows.push({
-      label: 'Last Payment Amount',
-      value: formatINR(loan.lastPaymentAmount),
-    });
-  }
-
   return (
     <View style={styles.container}>
       <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
@@ -389,7 +381,7 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
           activeOpacity={0.75}
           accessibilityLabel="Back"
         >
-          <Ionicons name="arrow-back" size={22} color="#0F172A" />
+          <Ionicons name="arrow-back" size={22} color="#020617" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Assignment Details</Text>
         <View style={styles.headerSpacer} />
@@ -436,7 +428,7 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
           {/* B. Loan Summary (Bold Blue heading) */}
           <View style={styles.card}>
             <View style={styles.sectionHeader}>
-              <Ionicons name="document-text-outline" size={17} color="#2563EB" />
+              <Ionicons name="document-text" size={18} color="#2563EB" />
               <Text style={styles.blueHeading}>Loan Summary</Text>
             </View>
             <View style={styles.cardBody}>
@@ -451,7 +443,7 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
           {/* C. Loan Pending Details */}
           <View style={styles.card}>
             <View style={styles.sectionHeader}>
-              <Ionicons name="wallet-outline" size={17} color="#2563EB" />
+              <Ionicons name="wallet" size={18} color="#2563EB" />
               <Text style={styles.blueHeading}>Loan Pending Details</Text>
             </View>
             <View style={styles.cardBody}>
@@ -482,7 +474,7 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
           {/* E. Summary – Weekly-wise Recovery Summary (Bold Green heading) */}
           <View style={styles.card}>
             <View style={styles.sectionHeader}>
-              <Ionicons name="trending-up-outline" size={17} color="#16A34A" />
+              <Ionicons name="trending-up" size={18} color="#15803D" />
               <Text style={styles.greenHeading}>Summary</Text>
             </View>
             <View style={styles.cardBody}>
@@ -499,7 +491,7 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
           {/* F. Select Agent – Same Screen (Blue accent) */}
           <View style={styles.card}>
             <View style={styles.sectionHeader}>
-              <Ionicons name="people-outline" size={17} color="#2563EB" />
+              <Ionicons name="people" size={18} color="#2563EB" />
               <Text style={styles.blueHeading}>Select Agent</Text>
             </View>
 
@@ -839,16 +831,19 @@ const styles = StyleSheet.create({
   },
   weekDetailLine: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  weekDetailIcon: {
+    alignItems: 'center',
     marginTop: 2,
-    marginRight: 6,
+  },
+  weekDetailIconWrap: {
+    width: 18,
+    marginRight: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   weekDetailText: {
     flex: 1,
     fontSize: 13,
-    color: '#334155',
+    color: '#0F172A',
     lineHeight: 18,
   },
   weekPendingLine: {

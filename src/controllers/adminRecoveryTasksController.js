@@ -100,7 +100,7 @@ function mapWeekRecoveryStatus(status) {
   return 'Not yet started';
 }
 
-function extractWeekDetails(assignment, staffMap, session) {
+function extractWeekDetails(assignment, staffMap, session, activeSession) {
   if (!assignment) {
     return null;
   }
@@ -110,8 +110,15 @@ function extractWeekDetails(assignment, staffMap, session) {
   const agentEmployeeId = assignment.employeeId || (staffDoc && staffDoc.employeeId) || '';
   const agentPhone = assignment.staffPhone || (staffDoc && staffDoc.phone) || '';
 
-  const recoveryStatus = mapWeekRecoveryStatus(assignment.status);
-  const isCompleted = assignment.status === 'Completed';
+  let effectiveStatus = assignment.status;
+  if (effectiveStatus !== 'Completed' && session) {
+    effectiveStatus = 'Completed';
+  } else if (effectiveStatus !== 'Completed' && activeSession) {
+    effectiveStatus = 'In Progress';
+  }
+
+  const recoveryStatus = mapWeekRecoveryStatus(effectiveStatus);
+  const isCompleted = effectiveStatus === 'Completed';
 
   let outcome = null;
   let paymentStatus = null;
@@ -312,19 +319,23 @@ exports.getRecoveryTaskStatus = async (req, res) => {
 
     const assignmentIds = assignments.map((a) => a._id);
     const sessionByAssignmentId = new Map();
+    const activeSessionByAssignmentId = new Map();
     if (RecoverySession && assignmentIds.length > 0) {
-      const completedSessions = await RecoverySession.find({
+      const sessions = await RecoverySession.find({
         adminAssignmentId: { $in: assignmentIds },
-        status: 'COMPLETED',
+        status: { $in: ['COMPLETED', 'ACTIVE'] },
       })
         .sort({ endTime: -1, updatedAt: -1, createdAt: -1 })
-        .select('adminAssignmentId visitRemarks notMetReason customerMet recoveryForm nextFollowUpDate endTime')
+        .select('adminAssignmentId status visitRemarks notMetReason customerMet recoveryForm nextFollowUpDate endTime')
         .lean();
 
-      for (const sess of completedSessions) {
+      for (const sess of sessions) {
         const key = sess.adminAssignmentId ? String(sess.adminAssignmentId) : '';
-        if (key && !sessionByAssignmentId.has(key)) {
+        if (!key) continue;
+        if (sess.status === 'COMPLETED' && !sessionByAssignmentId.has(key)) {
           sessionByAssignmentId.set(key, sess);
+        } else if (sess.status === 'ACTIVE' && !activeSessionByAssignmentId.has(key)) {
+          activeSessionByAssignmentId.set(key, sess);
         }
       }
     }
@@ -333,9 +344,10 @@ exports.getRecoveryTaskStatus = async (req, res) => {
       const asg = assignments[idx] || null;
       if (!asg) return emptyWeeks[idx];
       const sess = sessionByAssignmentId.get(String(asg._id)) || null;
+      const activeSess = activeSessionByAssignmentId.get(String(asg._id)) || null;
       return {
         weekNumber: w,
-        ...extractWeekDetails(asg, staffMap, sess),
+        ...extractWeekDetails(asg, staffMap, sess, activeSess),
       };
     });
 
@@ -347,8 +359,15 @@ exports.getRecoveryTaskStatus = async (req, res) => {
     const agentEmployeeId =
       latestAssignment.employeeId || (latestStaffDoc && latestStaffDoc.employeeId) || '';
 
-    const recoveryStatus = mapAssignmentRecoveryStatus(latestAssignment.status);
     const latestCompletedSession = sessionByAssignmentId.get(String(latestAssignment._id)) || null;
+    const latestActiveSession = activeSessionByAssignmentId.get(String(latestAssignment._id)) || null;
+    let latestEffectiveStatus = latestAssignment.status;
+    if (latestEffectiveStatus !== 'Completed' && latestCompletedSession) {
+      latestEffectiveStatus = 'Completed';
+    } else if (latestEffectiveStatus !== 'Completed' && latestActiveSession) {
+      latestEffectiveStatus = 'In Progress';
+    }
+    const recoveryStatus = mapAssignmentRecoveryStatus(latestEffectiveStatus);
 
     let remarks = null;
     let outcome = null;

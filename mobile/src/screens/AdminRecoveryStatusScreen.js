@@ -52,16 +52,29 @@ function formatBoolValue(val) {
 function formatAgentLabel(agent) {
   const name = typeof agent?.name === 'string' ? agent.name.trim() : '';
   const empId = typeof agent?.employeeId === 'string' ? agent.employeeId.trim() : '';
-  if (name && empId) return `${name} – ${empId}`;
+  if (name && empId) return `${name} - ${empId}`;
   if (name) return name;
   if (empId) return empId;
   return '-';
 }
 
+function getRecoveryStatusLabel(week) {
+  if (!week || week.assignmentStatus !== 'Assigned') {
+    return 'Not yet assigned';
+  }
+  if (week.recoveryStatus === 'Completed') {
+    return 'Completed';
+  }
+  if (week.recoveryStatus === 'In Progress') {
+    return 'Active';
+  }
+  return 'Not Yet Started';
+}
+
 function SectionHeader({ icon, title }) {
   return (
     <View style={styles.sectionHeader}>
-      <Ionicons name={icon} size={16} color="#15803D" />
+      <Ionicons name={icon} size={18} color="#15803D" />
       <Text style={styles.sectionTitle}>{title}</Text>
     </View>
   );
@@ -105,6 +118,7 @@ function WeekSection({ week, isLast }) {
   const { label: statusLabel, isCompleted } = getWeekHeaderStatus(week);
   const isAssigned = week && week.assignmentStatus === 'Assigned';
   const agent = week?.agent || {};
+  const recoveryStatusLabel = getRecoveryStatusLabel(week);
 
   return (
     <View style={[styles.weekBlock, !isLast && styles.weekBlockBorder]}>
@@ -119,14 +133,6 @@ function WeekSection({ week, isLast }) {
 
       {!isAssigned ? (
         <Text style={styles.weekPendingLine}>Not yet assigned</Text>
-      ) : !isCompleted ? (
-        <View style={styles.weekBody}>
-          <WeekRowLine
-            iconLib="ion"
-            iconName="person"
-            text={formatAgentLabel(agent)}
-          />
-        </View>
       ) : (
         <View style={styles.weekBody}>
           <WeekRowLine
@@ -134,8 +140,29 @@ function WeekSection({ week, isLast }) {
             iconName="person"
             text={formatAgentLabel(agent)}
           />
+          <View style={styles.weekStatusRowsWrap}>
+            <Text style={styles.weekStatusDetailRow}>
+              <Text style={styles.weekStatusDetailLabel}>Assignment Status: </Text>
+              <Text style={styles.weekStatusDetailValue}>Assigned</Text>
+            </Text>
+            <Text style={styles.weekStatusDetailRow}>
+              <Text style={styles.weekStatusDetailLabel}>Recovery Status: </Text>
+              <Text
+                style={[
+                  styles.weekStatusDetailValue,
+                  recoveryStatusLabel === 'Completed'
+                    ? styles.weekStatusCompleted
+                    : recoveryStatusLabel === 'Active'
+                      ? styles.weekStatusActive
+                      : styles.weekStatusNotStarted,
+                ]}
+              >
+                {recoveryStatusLabel}
+              </Text>
+            </Text>
+          </View>
 
-          {week.outcome === 'Met' ? (
+          {isCompleted && week.outcome === 'Met' ? (
             <>
               <WeekRowLine iconName="handshake" text="Customer was met" />
               {week.paymentStatus === 'FULLY_PAID' ? (
@@ -182,7 +209,7 @@ function WeekSection({ week, isLast }) {
                 </>
               ) : null}
             </>
-          ) : week.outcome === 'Not Met' ? (
+          ) : isCompleted && week.outcome === 'Not Met' ? (
             <>
               <WeekRowLine iconName="handshake" text="Customer was not met" />
               {week.agentFollowUpDate ? (
@@ -593,5 +620,28 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#0F172A',
     lineHeight: 18,
+  },
+  weekStatusRowsWrap: {
+    marginLeft: 26,
+    marginTop: 2,
+    gap: 2,
+  },
+  weekStatusDetailRow: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  weekStatusDetailLabel: {
+    fontWeight: '600',
+    color: '#334155',
+  },
+  weekStatusDetailValue: {
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  weekStatusActive: {
+    color: '#2563EB',
+  },
+  weekStatusNotStarted: {
+    color: '#64748B',
   },
 });
