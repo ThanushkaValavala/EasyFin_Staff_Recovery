@@ -79,7 +79,7 @@ export default function AdminCustomerDetailsScreen({ navigation, route }) {
 
   return (
     <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
         <TouchableOpacity
           style={styles.backBtn}
           onPress={() => navigation.goBack()}
@@ -140,8 +140,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
-    paddingHorizontal: 16,
-    paddingBottom: 14,
+    paddingHorizontal: 12,
+    paddingBottom: 10,
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
   },
@@ -194,15 +194,16 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   scrollContent: {
-    padding: 16,
-    paddingBottom: 36,
+    padding: 12,
+    paddingBottom: 24,
   },
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    paddingHorizontal: 16,
-    paddingTop: 20,
-    paddingBottom: 8,
+    borderRadius: 12,
+    marginBottom: 10,
+    paddingHorizontal: 12,
+    paddingTop: 12,
+    paddingBottom: 2,
     borderWidth: 1,
     borderColor: '#E2E8F0',
     shadowColor: '#000',
@@ -213,10 +214,10 @@ const styles = StyleSheet.create({
   },
   profileBanner: {
     alignItems: 'center',
-    paddingBottom: 16,
+    paddingBottom: 10,
     borderBottomWidth: 1,
     borderBottomColor: '#F1F5F9',
-    marginBottom: 4,
+    marginBottom: 2,
   },
   avatarCircle: {
     width: 56,
@@ -225,7 +226,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#F5F3FF',
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 10,
+    marginBottom: 6,
   },
   customerHeading: {
     fontSize: 18,
@@ -237,7 +238,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    paddingVertical: 14,
+    paddingVertical: 7,
   },
   rowBorder: {
     borderBottomWidth: 1,
@@ -245,13 +246,13 @@ const styles = StyleSheet.create({
   },
   rowLabel: {
     flex: 1,
-    fontSize: 14,
+    fontSize: 13,
     color: '#64748B',
-    marginRight: 12,
+    marginRight: 10,
   },
   rowValue: {
     flex: 1,
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
     color: '#0F172A',
     textAlign: 'right',

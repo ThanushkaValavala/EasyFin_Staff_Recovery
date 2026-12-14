@@ -197,7 +197,7 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
             <View style={styles.cardBody}>
               <DetailRow
                 label="Assignment Status"
-                value={`Assignment Status: ${assignmentStatus}`}
+                value={assignmentStatus}
               />
               {isAssigned ? (
                 <DetailRow

@@ -49,6 +49,21 @@ function formatINR(value) {
   return `${isNegative ? '-' : ''}₹${intPart}${decPart}`;
 }
 
+function isMissingValue(value) {
+  return value === null || value === undefined || String(value).trim() === '';
+}
+
+function computeTotalPending(pendingEMI, approxPendingFine) {
+  if (isMissingValue(pendingEMI) && isMissingValue(approxPendingFine)) {
+    return null;
+  }
+  const emiNum = Number(pendingEMI);
+  const fineNum = Number(approxPendingFine);
+  const safeEmi = !isMissingValue(pendingEMI) && Number.isFinite(emiNum) ? emiNum : 0;
+  const safeFine = !isMissingValue(approxPendingFine) && Number.isFinite(fineNum) ? fineNum : 0;
+  return safeEmi + safeFine;
+}
+
 function formatDate(value) {
   if (value === null || value === undefined || value === '') return '-';
   const d = new Date(value);
@@ -134,21 +149,11 @@ export default function AdminLoanDetailsScreen({ navigation, route }) {
             { label: 'Pending EMI Count', value: formatNumber(task.pendingEMICount) },
             { label: 'Pending EMI', value: formatINR(task.pendingEMI) },
             { label: 'Approx. Pending Fine', value: formatINR(task.approxPendingFine) },
-            { label: 'Approx. Pending Risk', value: formatINR(task.approxPendingRisk) },
-            { label: 'Total Pending', value: formatINR(task.totalPending), emphasize: true },
-          ],
-        },
-        {
-          title: 'Payment & Collection',
-          icon: 'receipt-outline',
-          rows: [
-            { label: 'Latest Collection Date', value: formatDate(task.latestCollectionDate) },
-            { label: 'Last Payment Amount', value: formatINR(task.lastPaymentAmount) },
-            { label: 'Payment Amount', value: formatINR(task.paymentAmount) },
-            { label: 'Payment EMI', value: formatINR(task.paymentEMI) },
-            { label: 'Fine', value: formatINR(task.fine) },
-            { label: 'Payment Date', value: formatDate(task.paymentDate) },
-            { label: 'Remarks', value: formatText(task.remarks) },
+            {
+              label: 'Total Pending',
+              value: formatINR(computeTotalPending(task.pendingEMI, task.approxPendingFine)),
+              emphasize: true,
+            },
           ],
         },
       ]
