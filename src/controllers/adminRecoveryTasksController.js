@@ -94,6 +94,96 @@ function mapAssignmentRecoveryStatus(status) {
   return 'Not Started';
 }
 
+function mapWeekRecoveryStatus(status) {
+  if (status === 'Completed') return 'Completed';
+  if (status === 'In Progress') return 'In Progress';
+  return 'Not yet started';
+}
+
+function extractWeekDetails(assignment, staffMap, session) {
+  if (!assignment) {
+    return null;
+  }
+
+  const staffDoc = assignment.staffId ? staffMap.get(String(assignment.staffId)) : null;
+  const agentName = assignment.staffName || (staffDoc && staffDoc.name) || '';
+  const agentEmployeeId = assignment.employeeId || (staffDoc && staffDoc.employeeId) || '';
+  const agentPhone = assignment.staffPhone || (staffDoc && staffDoc.phone) || '';
+
+  const recoveryStatus = mapWeekRecoveryStatus(assignment.status);
+  const isCompleted = assignment.status === 'Completed';
+
+  let outcome = null;
+  let paymentStatus = null;
+  let amountPaid = null;
+  let customerFollowUpDate = null;
+  let agentFollowUpDate = null;
+  let promisedAmount = null;
+  let remarks = null;
+  let submittedAt = null;
+  let formAvailable = false;
+
+  if (isCompleted && session) {
+    remarks = extractSessionRemarks(session);
+    if (session.customerMet === true) {
+      outcome = 'Met';
+    } else if (session.customerMet === false) {
+      outcome = 'Not Met';
+    }
+
+    if (outcome === 'Met' && hasSubmittedForm(session)) {
+      const rf = pickRecoveryFormFields(session.recoveryForm);
+      if (rf) {
+        formAvailable = true;
+        paymentStatus = rf.paymentStatus || null;
+        if (rf.amountPaid !== undefined && rf.amountPaid !== null) {
+          amountPaid = rf.amountPaid;
+        } else if (rf.amountCollected !== undefined && rf.amountCollected !== null) {
+          amountPaid = rf.amountCollected;
+        }
+        if (paymentStatus === 'PARTIALLY_PAID') {
+          promisedAmount = rf.promisedAmount !== undefined ? rf.promisedAmount : null;
+          const rawCustDate = rf.promisedPaymentDate || rf.followUpDate || '';
+          if (typeof rawCustDate === 'string' && rawCustDate.trim()) {
+            customerFollowUpDate = rawCustDate.trim();
+          }
+        } else if (paymentStatus === 'NOT_PAID' && rf.followUpMentioned === true) {
+          const rawCustDate = rf.followUpDate || '';
+          if (typeof rawCustDate === 'string' && rawCustDate.trim()) {
+            customerFollowUpDate = rawCustDate.trim();
+          }
+        }
+        submittedAt = rf.submittedAt || session.endTime || null;
+      }
+    } else if (outcome === 'Not Met') {
+      const rawFollowUp = session.nextFollowUpDate;
+      if (typeof rawFollowUp === 'string' && rawFollowUp.trim()) {
+        agentFollowUpDate = rawFollowUp.trim();
+      }
+    }
+  }
+
+  return {
+    assignmentId: assignment._id,
+    assignmentStatus: 'Assigned',
+    recoveryStatus,
+    agent: {
+      name: agentName,
+      employeeId: agentEmployeeId,
+      phone: agentPhone,
+    },
+    outcome,
+    paymentStatus,
+    amountPaid,
+    customerFollowUpDate,
+    agentFollowUpDate,
+    promisedAmount,
+    remarks,
+    submittedAt,
+    formAvailable,
+  };
+}
+
 function extractSessionRemarks(session) {
   if (!session) return null;
   const candidates = [
@@ -170,11 +260,29 @@ exports.getRecoveryTaskStatus = async (req, res) => {
       });
     }
 
-    const latestAssignment = await AdminTaskAssignment.findOne({ loanRef: loan._id })
-      .sort({ createdAt: -1, _id: -1 })
+    const assignments = await AdminTaskAssignment.find({ loanRef: loan._id })
+      .sort({ createdAt: 1, _id: 1 })
+      .limit(4)
       .lean();
 
-    if (!latestAssignment) {
+    const emptyWeeks = [1, 2, 3, 4].map((w) => ({
+      weekNumber: w,
+      assignmentId: null,
+      assignmentStatus: 'Not Assigned',
+      recoveryStatus: 'Not yet assigned',
+      agent: null,
+      outcome: null,
+      paymentStatus: null,
+      amountPaid: null,
+      customerFollowUpDate: null,
+      agentFollowUpDate: null,
+      promisedAmount: null,
+      remarks: null,
+      submittedAt: null,
+      formAvailable: false,
+    }));
+
+    if (assignments.length === 0) {
       return res.status(200).json({
         success: true,
         assignmentStatus: 'Not Assigned',
@@ -185,22 +293,62 @@ exports.getRecoveryTaskStatus = async (req, res) => {
         recoveryForm: null,
         nextFollowUpDate: null,
         formAvailable: false,
+        weeks: emptyWeeks,
       });
     }
 
-    let agentName = latestAssignment.staffName || '';
-    let agentEmployeeId = latestAssignment.employeeId || '';
-    if ((!agentName || !agentEmployeeId) && Staff && latestAssignment.staffId) {
-      const staffDoc = await Staff.findById(latestAssignment.staffId)
-        .select('name employeeId')
+    const staffIds = Array.from(
+      new Set(assignments.map((a) => (a.staffId ? String(a.staffId) : '')).filter(Boolean))
+    );
+    const staffMap = new Map();
+    if (Staff && staffIds.length > 0) {
+      const staffDocs = await Staff.find({ _id: { $in: staffIds } })
+        .select('_id name employeeId phone')
         .lean();
-      if (staffDoc) {
-        if (!agentName) agentName = staffDoc.name || '';
-        if (!agentEmployeeId) agentEmployeeId = staffDoc.employeeId || '';
+      for (const s of staffDocs) {
+        staffMap.set(String(s._id), s);
       }
     }
 
+    const assignmentIds = assignments.map((a) => a._id);
+    const sessionByAssignmentId = new Map();
+    if (RecoverySession && assignmentIds.length > 0) {
+      const completedSessions = await RecoverySession.find({
+        adminAssignmentId: { $in: assignmentIds },
+        status: 'COMPLETED',
+      })
+        .sort({ endTime: -1, updatedAt: -1, createdAt: -1 })
+        .select('adminAssignmentId visitRemarks notMetReason customerMet recoveryForm nextFollowUpDate endTime')
+        .lean();
+
+      for (const sess of completedSessions) {
+        const key = sess.adminAssignmentId ? String(sess.adminAssignmentId) : '';
+        if (key && !sessionByAssignmentId.has(key)) {
+          sessionByAssignmentId.set(key, sess);
+        }
+      }
+    }
+
+    const weeks = [1, 2, 3, 4].map((w, idx) => {
+      const asg = assignments[idx] || null;
+      if (!asg) return emptyWeeks[idx];
+      const sess = sessionByAssignmentId.get(String(asg._id)) || null;
+      return {
+        weekNumber: w,
+        ...extractWeekDetails(asg, staffMap, sess),
+      };
+    });
+
+    const latestAssignment = assignments[assignments.length - 1];
+    const latestStaffDoc = latestAssignment.staffId
+      ? staffMap.get(String(latestAssignment.staffId))
+      : null;
+    const agentName = latestAssignment.staffName || (latestStaffDoc && latestStaffDoc.name) || '';
+    const agentEmployeeId =
+      latestAssignment.employeeId || (latestStaffDoc && latestStaffDoc.employeeId) || '';
+
     const recoveryStatus = mapAssignmentRecoveryStatus(latestAssignment.status);
+    const latestCompletedSession = sessionByAssignmentId.get(String(latestAssignment._id)) || null;
 
     let remarks = null;
     let outcome = null;
@@ -208,35 +356,24 @@ exports.getRecoveryTaskStatus = async (req, res) => {
     let nextFollowUpDate = null;
     let formAvailable = false;
 
-    if (RecoverySession) {
-      const latestCompletedSession = await RecoverySession.findOne({
-        adminAssignmentId: latestAssignment._id,
-        status: 'COMPLETED',
-      })
-        .sort({ endTime: -1, updatedAt: -1, createdAt: -1 })
-        .select('visitRemarks notMetReason customerMet recoveryForm nextFollowUpDate')
-        .lean();
-
+    if (latestCompletedSession) {
       remarks = extractSessionRemarks(latestCompletedSession);
+      if (latestCompletedSession.customerMet === true) {
+        outcome = 'Met';
+      } else if (latestCompletedSession.customerMet === false) {
+        outcome = 'Not Met';
+      }
 
-      if (latestCompletedSession) {
-        if (latestCompletedSession.customerMet === true) {
-          outcome = 'Met';
-        } else if (latestCompletedSession.customerMet === false) {
-          outcome = 'Not Met';
+      if (outcome === 'Met' && hasSubmittedForm(latestCompletedSession)) {
+        const picked = pickRecoveryFormFields(latestCompletedSession.recoveryForm);
+        if (picked) {
+          recoveryForm = picked;
+          formAvailable = true;
         }
-
-        if (outcome === 'Met' && hasSubmittedForm(latestCompletedSession)) {
-          const picked = pickRecoveryFormFields(latestCompletedSession.recoveryForm);
-          if (picked) {
-            recoveryForm = picked;
-            formAvailable = true;
-          }
-        } else if (outcome === 'Not Met') {
-          const rawFollowUp = latestCompletedSession.nextFollowUpDate;
-          if (typeof rawFollowUp === 'string' && rawFollowUp.trim()) {
-            nextFollowUpDate = rawFollowUp.trim();
-          }
+      } else if (outcome === 'Not Met') {
+        const rawFollowUp = latestCompletedSession.nextFollowUpDate;
+        if (typeof rawFollowUp === 'string' && rawFollowUp.trim()) {
+          nextFollowUpDate = rawFollowUp.trim();
         }
       }
     }
@@ -254,6 +391,7 @@ exports.getRecoveryTaskStatus = async (req, res) => {
       recoveryForm,
       nextFollowUpDate,
       formAvailable,
+      weeks,
     });
   } catch (err) {
     console.error('[adminRecoveryTasks] getRecoveryTaskStatus error:', err.message);

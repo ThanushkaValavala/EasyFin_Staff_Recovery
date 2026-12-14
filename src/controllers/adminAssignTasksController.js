@@ -101,16 +101,15 @@ exports.getAvailableAgents = async (req, res) => {
       });
     }
 
-    const [existingAssignments, activeAgents] = await Promise.all([
-      AdminTaskAssignment.find({ loanRef: loan._id }).select('staffId').lean(),
+    const [existingCount, activeAgents] = await Promise.all([
+      AdminTaskAssignment.countDocuments({ loanRef: loan._id }),
       Staff.find({ isActive: true, role: 'field_officer' })
-        .select('_id name employeeId')
+        .select('_id name employeeId phone')
         .sort({ name: 1 })
         .lean(),
     ]);
 
     const totalActiveAgents = activeAgents.length;
-    const customerAssignedSet = new Set(existingAssignments.map((a) => String(a.staffId)));
 
     const response = {
       success: true,
@@ -118,8 +117,11 @@ exports.getAvailableAgents = async (req, res) => {
         _id: a._id,
         name: a.name || '',
         employeeId: a.employeeId || '',
-        alreadyAssignedToThisLoan: customerAssignedSet.has(String(a._id)),
+        phone: a.phone || '',
+        alreadyAssignedToThisLoan: false,
       })),
+      timesAssigned: existingCount,
+      maxAssignments: 4,
       round: 1,
       assignedInRound: 0,
       totalActiveAgents,
@@ -173,7 +175,7 @@ exports.assignTask = async (req, res) => {
     const [loan, staff] = await Promise.all([
       AdminCustomerLoan.findById(loanId).select('_id memberId').lean(),
       Staff.findOne({ _id: staffId, isActive: true, role: 'field_officer' })
-        .select('_id name employeeId')
+        .select('_id name employeeId phone')
         .lean(),
     ]);
 
@@ -191,41 +193,28 @@ exports.assignTask = async (req, res) => {
       });
     }
 
-    const alreadyAssignedToCustomer = await AdminTaskAssignment.exists({
-      loanRef: loan._id,
-      staffId: staff._id,
-    });
-    if (alreadyAssignedToCustomer) {
-      return res.status(409).json({
+    const existingCount = await AdminTaskAssignment.countDocuments({ loanRef: loan._id });
+    if (existingCount >= 4) {
+      return res.status(400).json({
         success: false,
-        message: 'This agent is already assigned to this customer.',
+        message: 'Maximum of 4 weekly assignments already reached for this customer.',
       });
     }
 
-    await AdminTaskAssignment.init();
-
-    let assignment;
-    try {
-      assignment = await AdminTaskAssignment.create({
-        loanRef: loan._id,
-        memberId: loan.memberId || '',
-        staffId: staff._id,
-        staffName: staff.name || '',
-        employeeId: staff.employeeId || '',
-        assignedBy: req.admin._id,
-        assignedByName: req.admin.name || req.admin.phone || 'Admin',
-        status: 'Assigned',
-        metSessionIds: [],
-      });
-    } catch (createErr) {
-      if (createErr && createErr.code === 11000) {
-        return res.status(409).json({
-          success: false,
-          message: 'This agent is already assigned to this customer.',
-        });
-      }
-      throw createErr;
-    }
+    const weekNumber = existingCount + 1;
+    const assignment = await AdminTaskAssignment.create({
+      loanRef: loan._id,
+      memberId: loan.memberId || '',
+      staffId: staff._id,
+      staffName: staff.name || '',
+      employeeId: staff.employeeId || '',
+      staffPhone: staff.phone || '',
+      weekNumber,
+      assignedBy: req.admin._id,
+      assignedByName: req.admin.name || req.admin.phone || 'Admin',
+      status: 'Assigned',
+      metSessionIds: [],
+    });
 
     const timesAssigned = await AdminTaskAssignment.countDocuments({ loanRef: loan._id });
 
@@ -235,12 +224,6 @@ exports.assignTask = async (req, res) => {
       timesAssigned,
     });
   } catch (err) {
-    if (err && err.code === 11000) {
-      return res.status(409).json({
-        success: false,
-        message: 'This agent is already assigned to this customer.',
-      });
-    }
     console.error('[adminAssignTasks] assignTask error:', err.message);
     return res.status(500).json({
       success: false,
@@ -287,6 +270,8 @@ exports.getAssignHistory = async (req, res) => {
       staffId: r.staffId,
       staffName: r.staffName || '',
       employeeId: r.employeeId || '',
+      staffPhone: r.staffPhone || '',
+      weekNumber: r.weekNumber || null,
       assignedAt: r.createdAt,
       assignedByName: r.assignedByName || '',
       status: r.status || 'Assigned',

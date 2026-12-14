@@ -62,15 +62,11 @@ export default function AdminAssignConfirmScreen({ navigation, route }) {
         navigation.reset({ index: 0, routes: [{ name: 'Entry' }] });
         return;
       }
-      if (e.status === 409) {
-        setError('This agent is already assigned to this customer');
-      } else {
-        setError(
-          e.isNetworkError || e.message === 'Network request failed'
-            ? 'Unable to reach the server. Please check your connection and try again.'
-            : e.message || 'Failed to assign task.'
-        );
-      }
+      setError(
+        e.isNetworkError || e.message === 'Network request failed'
+          ? 'Unable to reach the server. Please check your connection and try again.'
+          : e.message || 'Failed to assign task.'
+      );
     } finally {
       setSubmitting(false);
     }

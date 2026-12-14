@@ -27,6 +27,16 @@ const adminTaskAssignmentSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    staffPhone: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    weekNumber: {
+      type: Number,
+      min: 1,
+      max: 4,
+    },
     assignedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Admin',
@@ -58,7 +68,7 @@ const adminTaskAssignmentSchema = new mongoose.Schema(
   }
 );
 
-adminTaskAssignmentSchema.index({ loanRef: 1, staffId: 1 }, { unique: true });
+adminTaskAssignmentSchema.index({ loanRef: 1, createdAt: 1, _id: 1 });
 
 const AdminTaskAssignment = mongoose.model('AdminTaskAssignment', adminTaskAssignmentSchema);
 AdminTaskAssignment.schema = adminTaskAssignmentSchema;

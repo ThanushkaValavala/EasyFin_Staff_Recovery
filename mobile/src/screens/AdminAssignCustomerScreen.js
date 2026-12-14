@@ -158,17 +158,26 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
           </View>
 
           {/* Assign Action Button */}
-          <TouchableOpacity
-            style={styles.primaryBtn}
-            onPress={handleRevealAgents}
-            activeOpacity={0.85}
-          >
-            <Ionicons name="person-add-outline" size={20} color="#FFFFFF" style={{ marginRight: 8 }} />
-            <Text style={styles.primaryBtnText}>Assign</Text>
-          </TouchableOpacity>
+          {timesAssigned >= 4 ? (
+            <View style={styles.emptyCard}>
+              <Ionicons name="checkmark-done-circle-outline" size={28} color="#16A34A" />
+              <Text style={styles.emptyText}>
+                Maximum of 4 weekly assignments reached for this customer.
+              </Text>
+            </View>
+          ) : (
+            <TouchableOpacity
+              style={styles.primaryBtn}
+              onPress={handleRevealAgents}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="person-add-outline" size={20} color="#FFFFFF" style={{ marginRight: 8 }} />
+              <Text style={styles.primaryBtnText}>Assign</Text>
+            </TouchableOpacity>
+          )}
 
           {/* Available Agents List */}
-          {showAgents ? (
+          {showAgents && timesAssigned < 4 ? (
             <View style={styles.agentsSection}>
               <Text style={styles.sectionTitle}>Available Agents</Text>
 
@@ -192,43 +201,29 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
                   </Text>
                 </View>
               ) : (
-                agents.map((agent) => {
-                  const isAlreadyAssigned = Boolean(agent.alreadyAssignedToThisLoan);
-                  return (
-                    <View
-                      key={String(agent._id)}
-                      style={[styles.agentCard, isAlreadyAssigned && styles.agentCardDisabled]}
-                    >
-                      <View style={styles.agentInfo}>
-                        <Text style={[styles.agentName, isAlreadyAssigned && styles.agentNameDisabled]}>
-                          {agent.name || '-'}
-                        </Text>
-                        <Text style={styles.agentId}>
-                          Employee ID: {agent.employeeId || '-'}
-                        </Text>
-                      </View>
-                      {isAlreadyAssigned ? (
-                        <View style={styles.alreadyAssignedBadge}>
-                          <Text style={styles.alreadyAssignedBadgeText}>Already assigned</Text>
-                        </View>
-                      ) : (
-                        <TouchableOpacity
-                          style={styles.agentAssignBtn}
-                          onPress={() =>
-                            navigation.navigate('AdminAssignConfirm', {
-                              customer,
-                              branch,
-                              agent,
-                            })
-                          }
-                          activeOpacity={0.8}
-                        >
-                          <Text style={styles.agentAssignBtnText}>Assign</Text>
-                        </TouchableOpacity>
-                      )}
+                agents.map((agent) => (
+                  <View key={String(agent._id)} style={styles.agentCard}>
+                    <View style={styles.agentInfo}>
+                      <Text style={styles.agentName}>{agent.name || '-'}</Text>
+                      <Text style={styles.agentId}>
+                        Employee ID: {agent.employeeId || '-'}
+                      </Text>
                     </View>
-                  );
-                })
+                    <TouchableOpacity
+                      style={styles.agentAssignBtn}
+                      onPress={() =>
+                        navigation.navigate('AdminAssignConfirm', {
+                          customer,
+                          branch,
+                          agent,
+                        })
+                      }
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.agentAssignBtnText}>Assign</Text>
+                    </TouchableOpacity>
+                  </View>
+                ))
               )}
             </View>
           ) : null}

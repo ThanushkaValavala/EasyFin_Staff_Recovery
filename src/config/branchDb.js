@@ -93,7 +93,7 @@ async function connectBranchDbs() {
   initBranch1();
   initBranch2();
 
-  const connectOne = async (branchName, conn) => {
+  const connectOne = async (branchName, conn, models) => {
     try {
       await conn.asPromise();
       console.log(`[${branchName} DB] Connected to database: ${conn.host}/${conn.name}`);
@@ -108,14 +108,18 @@ async function connectBranchDbs() {
           console.error(`[${branchName} DB] Warning creating assignments collection:`, colErr.message);
         }
       }
+      if (models && models.AdminTaskAssignment) {
+        await models.AdminTaskAssignment.collection.dropIndex('loanRef_1_staffId_1').catch(() => {});
+        await models.AdminTaskAssignment.init().catch(() => {});
+      }
     } catch (err) {
       console.error(`[${branchName} DB Error] Failed to connect: ${err.message}`);
     }
   };
 
   await Promise.all([
-    connectOne('Branch 1', connBranch1),
-    connectOne('Branch 2', connBranch2),
+    connectOne('Branch 1', connBranch1, modelsBranch1),
+    connectOne('Branch 2', connBranch2, modelsBranch2),
   ]);
 
   return { connBranch1, connBranch2 };

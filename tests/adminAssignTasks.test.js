@@ -217,25 +217,27 @@ describe('Admin Assign Tasks API', { timeout: 30000 }, () => {
     );
   });
 
-  it('Assigning the same agent again to the same loan returns 409 and timesAssigned stays 1', async () => {
+  it('Assigning the same agent again to the same loan is allowed (Week 2) and timesAssigned becomes 2', async () => {
     const dupRes = await request(app)
       .post(`/api/v1/admin/assign-tasks/${b1Loan1._id}/assign`)
       .set('Authorization', `Bearer ${branch1AdminToken}`)
       .send({ staffId: b1Agent._id.toString() });
 
-    assert.equal(dupRes.status, 409);
-    assert.equal(dupRes.body.success, false);
-    assert.equal(dupRes.body.message, 'This agent is already assigned to this customer.');
+    assert.equal(dupRes.status, 201);
+    assert.equal(dupRes.body.success, true);
+    createdB1AssignmentIds.push(dupRes.body.assignment._id);
+    assert.equal(dupRes.body.timesAssigned, 2);
+    assert.equal(dupRes.body.assignment.weekNumber, 2);
 
     const summaryRes = await request(app)
       .get(`/api/v1/admin/assign-tasks/${b1Loan1._id}/summary`)
       .set('Authorization', `Bearer ${branch1AdminToken}`);
 
     assert.equal(summaryRes.status, 200);
-    assert.equal(summaryRes.body.timesAssigned, 1);
+    assert.equal(summaryRes.body.timesAssigned, 2);
   });
 
-  it('All branch agents remain in available-agents after assignment; assigned agent has alreadyAssignedToThisLoan=true only on that loan', async () => {
+  it('All branch agents remain selectable in available-agents after assignment', async () => {
     const res1 = await request(app)
       .get(`/api/v1/admin/assign-tasks/${b1Loan1._id}/available-agents`)
       .set('Authorization', `Bearer ${branch1AdminToken}`);
@@ -245,13 +247,8 @@ describe('Admin Assign Tasks API', { timeout: 30000 }, () => {
     assert.equal(res1.body.totalActiveAgents, b1Agents.length);
     assert.equal(res1.body.agents.length, b1Agents.length);
 
-    const assignedEntry = res1.body.agents.find((a) => a._id === b1Agent._id.toString());
-    assert.ok(assignedEntry, 'Assigned agent must still be returned');
-    assert.equal(assignedEntry.alreadyAssignedToThisLoan, true);
     for (const a of res1.body.agents) {
-      if (a._id !== b1Agent._id.toString()) {
-        assert.equal(a.alreadyAssignedToThisLoan, false);
-      }
+      assert.equal(a.alreadyAssignedToThisLoan, false);
     }
 
     const res2 = await request(app)
@@ -260,40 +257,38 @@ describe('Admin Assign Tasks API', { timeout: 30000 }, () => {
 
     assert.equal(res2.status, 200);
     assert.equal(res2.body.agents.length, b1Agents.length);
-    const onLoan2 = res2.body.agents.find((a) => a._id === b1Agent._id.toString());
-    assert.ok(onLoan2, 'Agent assigned to loan 1 must still be returned for loan 2');
-    assert.equal(onLoan2.alreadyAssignedToThisLoan, false);
   });
 
-  it('Another agent can be assigned to the same loan', async () => {
-    if (b1Agents.length < 2) {
-      return;
-    }
-    const secondAgent = b1Agents[1];
-    const res = await request(app)
+  it('Another agent can be assigned to the same loan (Week 3), and 5th assignment is rejected', async () => {
+    const secondAgent = b1Agents.length >= 2 ? b1Agents[1] : b1Agent;
+    const res3 = await request(app)
       .post(`/api/v1/admin/assign-tasks/${b1Loan1._id}/assign`)
       .set('Authorization', `Bearer ${branch1AdminToken}`)
       .send({ staffId: secondAgent._id.toString() });
 
-    assert.equal(res.status, 201);
-    assert.equal(res.body.success, true);
-    createdB1AssignmentIds.push(res.body.assignment._id);
-    assert.equal(res.body.timesAssigned, 2);
+    assert.equal(res3.status, 201);
+    assert.equal(res3.body.success, true);
+    createdB1AssignmentIds.push(res3.body.assignment._id);
+    assert.equal(res3.body.timesAssigned, 3);
+    assert.equal(res3.body.assignment.weekNumber, 3);
 
-    const avail = await request(app)
-      .get(`/api/v1/admin/assign-tasks/${b1Loan1._id}/available-agents`)
-      .set('Authorization', `Bearer ${branch1AdminToken}`);
+    const res4 = await request(app)
+      .post(`/api/v1/admin/assign-tasks/${b1Loan1._id}/assign`)
+      .set('Authorization', `Bearer ${branch1AdminToken}`)
+      .send({ staffId: b1Agent._id.toString() });
 
-    assert.equal(avail.status, 200);
-    assert.equal(avail.body.agents.length, b1Agents.length);
-    assert.equal(
-      avail.body.agents.find((a) => a._id === b1Agent._id.toString())?.alreadyAssignedToThisLoan,
-      true
-    );
-    assert.equal(
-      avail.body.agents.find((a) => a._id === secondAgent._id.toString())?.alreadyAssignedToThisLoan,
-      true
-    );
+    assert.equal(res4.status, 201);
+    createdB1AssignmentIds.push(res4.body.assignment._id);
+    assert.equal(res4.body.timesAssigned, 4);
+    assert.equal(res4.body.assignment.weekNumber, 4);
+
+    const res5 = await request(app)
+      .post(`/api/v1/admin/assign-tasks/${b1Loan1._id}/assign`)
+      .set('Authorization', `Bearer ${branch1AdminToken}`)
+      .send({ staffId: b1Agent._id.toString() });
+
+    assert.equal(res5.status, 400);
+    assert.equal(res5.body.success, false);
   });
 
   it('An agent already assigned to one customer can be assigned to a different customer', async () => {
@@ -322,8 +317,7 @@ describe('Admin Assign Tasks API', { timeout: 30000 }, () => {
     assert.equal(res.status, 200);
     assert.equal(res.body.success, true);
     assert.ok(Array.isArray(res.body.assignments));
-    const expectedCount = b1Agents.length >= 2 ? 2 : 1;
-    assert.equal(res.body.assignments.length, expectedCount);
+    assert.equal(res.body.assignments.length, 4);
     const entry = res.body.assignments.find((item) => item.staffId === b1Agent._id.toString());
     assert.ok(entry);
     assert.equal(entry.staffName, b1Agent.name);
@@ -463,7 +457,7 @@ describe('Admin Assign Tasks API', { timeout: 30000 }, () => {
     );
   });
 
-  it('Concurrent double confirm of the same agent on the same loan yields one 201 and one 409', async () => {
+  it('Multiple assignments of the same agent on the same loan create separate Week 1 and Week 2 records', async () => {
     const [rA, rB] = await Promise.all([
       request(app)
         .post(`/api/v1/admin/assign-tasks/${b1LoanRace._id}/assign`)
@@ -481,7 +475,6 @@ describe('Admin Assign Tasks API', { timeout: 30000 }, () => {
       }
     }
 
-    const statuses = [rA.status, rB.status].sort((a, b) => a - b);
-    assert.deepEqual(statuses, [201, 409]);
+    assert.deepEqual([rA.status, rB.status], [201, 201]);
   });
 });
