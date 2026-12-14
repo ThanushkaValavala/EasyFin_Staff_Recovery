@@ -42,9 +42,14 @@ export default function AdminDashboardScreen({ navigation }) {
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const handleLogout = async () => {
-    await SecureStore.deleteItemAsync('adminToken');
-    await SecureStore.deleteItemAsync('adminData');
-    navigation.reset({ index: 0, routes: [{ name: 'Entry' }] });
+    try {
+      await SecureStore.deleteItemAsync('adminToken');
+      await SecureStore.deleteItemAsync('adminData');
+    } catch (_) {
+      // Still reset to Entry even if storage clearing fails
+    } finally {
+      navigation.reset({ index: 0, routes: [{ name: 'Entry' }] });
+    }
   };
 
   if (loading) {

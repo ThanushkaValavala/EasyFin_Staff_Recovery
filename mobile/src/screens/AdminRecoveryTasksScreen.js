@@ -62,19 +62,21 @@ export default function AdminRecoveryTasksScreen({ navigation }) {
 
   const renderItem = ({ item }) => (
     <View style={styles.card}>
-      <View style={styles.avatarCircle}>
-        <Ionicons name="person" size={20} color="#64748B" />
-      </View>
+      <View style={styles.cardTopRow}>
+        <View style={styles.avatarCircle}>
+          <Ionicons name="person" size={20} color="#64748B" />
+        </View>
 
-      <View style={styles.verticalDivider} />
+        <View style={styles.verticalDivider} />
 
-      <View style={styles.infoCol}>
-        <Text style={styles.customerName} numberOfLines={2}>
-          {item.name || '-'}
-        </Text>
-        <Text style={styles.loanIdText} numberOfLines={1}>
-          Loan ID: {item.memberId || '-'}
-        </Text>
+        <View style={styles.infoCol}>
+          <Text style={styles.customerName} numberOfLines={2}>
+            {item.name || '-'}
+          </Text>
+          <Text style={styles.loanIdText} numberOfLines={1}>
+            Loan ID: {item.memberId || '-'}
+          </Text>
+        </View>
       </View>
 
       <View style={styles.actionsRow}>
@@ -89,9 +91,17 @@ export default function AdminRecoveryTasksScreen({ navigation }) {
             })
           }
           activeOpacity={0.75}
-          accessibilityLabel={`Recovery status for ${item.name || 'customer'}`}
+          accessibilityLabel="Recovery Status"
         >
           <Ionicons name="trending-up-outline" size={18} color="#16A34A" />
+          <Text
+            style={[styles.actionLabel, styles.statusLabel]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+          >
+            Recovery Status
+          </Text>
         </TouchableOpacity>
 
         {/* Loan Details */}
@@ -99,9 +109,17 @@ export default function AdminRecoveryTasksScreen({ navigation }) {
           style={[styles.actionBtn, styles.loanBtn]}
           onPress={() => navigation.navigate('AdminLoanDetails', { taskId: item._id })}
           activeOpacity={0.75}
-          accessibilityLabel={`Loan details for ${item.name || 'customer'}`}
+          accessibilityLabel="Loan Details"
         >
           <Ionicons name="document-text-outline" size={18} color="#2563EB" />
+          <Text
+            style={[styles.actionLabel, styles.loanLabel]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+          >
+            Loan Details
+          </Text>
         </TouchableOpacity>
 
         {/* Customer Details */}
@@ -109,9 +127,17 @@ export default function AdminRecoveryTasksScreen({ navigation }) {
           style={[styles.actionBtn, styles.customerBtn]}
           onPress={() => navigation.navigate('AdminCustomerDetails', { taskId: item._id })}
           activeOpacity={0.75}
-          accessibilityLabel={`Customer details for ${item.name || 'customer'}`}
+          accessibilityLabel="Customer Details"
         >
           <Ionicons name="person-outline" size={18} color="#7C3AED" />
+          <Text
+            style={[styles.actionLabel, styles.customerLabel]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+          >
+            Customer Details
+          </Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -256,11 +282,9 @@ const styles = StyleSheet.create({
     color: '#64748B',
   },
   card: {
-    flexDirection: 'row',
-    alignItems: 'center',
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
-    paddingVertical: 18,
+    paddingVertical: 16,
     paddingHorizontal: 16,
     marginBottom: 14,
     borderWidth: 1,
@@ -270,6 +294,10 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.04,
     shadowRadius: 6,
     elevation: 2,
+  },
+  cardTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   avatarCircle: {
     width: 42,
@@ -301,27 +329,48 @@ const styles = StyleSheet.create({
   },
   actionsRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'stretch',
     gap: 8,
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
   },
   actionBtn: {
-    width: 36,
-    height: 36,
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
     borderRadius: 10,
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 1,
   },
+  actionLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    textAlign: 'center',
+    marginTop: 4,
+  },
   statusBtn: {
     backgroundColor: '#F0FDF4',
     borderColor: '#BBF7D0',
+  },
+  statusLabel: {
+    color: '#16A34A',
   },
   loanBtn: {
     backgroundColor: '#EFF6FF',
     borderColor: '#BFDBFE',
   },
+  loanLabel: {
+    color: '#2563EB',
+  },
   customerBtn: {
     backgroundColor: '#F5F3FF',
     borderColor: '#DDD6FE',
+  },
+  customerLabel: {
+    color: '#7C3AED',
   },
 });

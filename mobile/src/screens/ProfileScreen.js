@@ -1079,9 +1079,14 @@ export default function ProfileScreen({ navigation }) {
         text: 'Sign Out',
         style: 'destructive',
         onPress: async () => {
-          await SecureStore.deleteItemAsync('token');
-          await SecureStore.deleteItemAsync('staff');
-          navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+          try {
+            await SecureStore.deleteItemAsync('token');
+            await SecureStore.deleteItemAsync('staff');
+          } catch (_) {
+            // Still reset to Entry even if storage clearing fails
+          } finally {
+            navigation.reset({ index: 0, routes: [{ name: 'Entry' }] });
+          }
         },
       },
     ]);

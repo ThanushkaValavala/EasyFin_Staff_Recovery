@@ -326,12 +326,16 @@ export default function TasksScreen({ navigation }) {
         <Text style={styles.topBarTitle}>Tasks</Text>
         <TouchableOpacity
           style={styles.refreshBtn}
+          accessibilityLabel="Refresh"
           onPress={() => {
             setRefreshing(true);
             loadData();
           }}
         >
-          <Ionicons name="refresh" size={22} color="#FFFFFF" />
+          <Ionicons name="refresh" size={20} color="#FFFFFF" />
+          <Text style={styles.refreshLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+            Refresh
+          </Text>
         </TouchableOpacity>
       </View>
 
@@ -989,7 +993,8 @@ const styles = StyleSheet.create({
   },
   topBarTitle: { fontSize: 20, fontWeight: '800', color: '#FFFFFF', letterSpacing: -0.5 },
   backBtn: { width: 36, height: 36, justifyContent: 'center', alignItems: 'center' },
-  refreshBtn: { width: 36, height: 36, justifyContent: 'center', alignItems: 'center' },
+  refreshBtn: { minWidth: 44, paddingHorizontal: 4, justifyContent: 'center', alignItems: 'center' },
+  refreshLabel: { fontSize: 10, color: '#FFFFFF', marginTop: 1, textAlign: 'center' },
 
   // Enter Location Section
   locationSection: {

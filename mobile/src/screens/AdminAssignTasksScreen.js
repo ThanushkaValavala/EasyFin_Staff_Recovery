@@ -62,19 +62,21 @@ export default function AdminAssignTasksScreen({ navigation }) {
 
   const renderItem = ({ item }) => (
     <View style={styles.card}>
-      <View style={styles.avatarCircle}>
-        <Ionicons name="person" size={20} color="#64748B" />
-      </View>
+      <View style={styles.cardTopRow}>
+        <View style={styles.avatarCircle}>
+          <Ionicons name="person" size={20} color="#64748B" />
+        </View>
 
-      <View style={styles.verticalDivider} />
+        <View style={styles.verticalDivider} />
 
-      <View style={styles.infoCol}>
-        <Text style={styles.customerName} numberOfLines={2}>
-          {item.name || '-'}
-        </Text>
-        <Text style={styles.loanIdText} numberOfLines={1}>
-          Loan ID: {item.memberId || '-'}
-        </Text>
+        <View style={styles.infoCol}>
+          <Text style={styles.customerName} numberOfLines={2}>
+            {item.name || '-'}
+          </Text>
+          <Text style={styles.loanIdText} numberOfLines={1}>
+            Loan ID: {item.memberId || '-'}
+          </Text>
+        </View>
       </View>
 
       <View style={styles.actionsRow}>
@@ -89,9 +91,17 @@ export default function AdminAssignTasksScreen({ navigation }) {
             })
           }
           activeOpacity={0.75}
-          accessibilityLabel={`Assign agent for ${item.name || 'customer'}`}
+          accessibilityLabel="Assign Tasks"
         >
           <Ionicons name="person-add-outline" size={18} color="#2563EB" />
+          <Text
+            style={[styles.actionLabel, styles.assignLabel]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+          >
+            Assign Tasks
+          </Text>
         </TouchableOpacity>
 
         {/* Assignment History */}
@@ -105,9 +115,17 @@ export default function AdminAssignTasksScreen({ navigation }) {
             })
           }
           activeOpacity={0.75}
-          accessibilityLabel={`Assignment history for ${item.name || 'customer'}`}
+          accessibilityLabel="Assignment History"
         >
           <Ionicons name="time-outline" size={18} color="#7C3AED" />
+          <Text
+            style={[styles.actionLabel, styles.historyLabel]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+          >
+            Assignment History
+          </Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -252,11 +270,9 @@ const styles = StyleSheet.create({
     color: '#64748B',
   },
   card: {
-    flexDirection: 'row',
-    alignItems: 'center',
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
-    paddingVertical: 18,
+    paddingVertical: 16,
     paddingHorizontal: 16,
     marginBottom: 14,
     borderWidth: 1,
@@ -266,6 +282,10 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.04,
     shadowRadius: 6,
     elevation: 2,
+  },
+  cardTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   avatarCircle: {
     width: 42,
@@ -297,23 +317,41 @@ const styles = StyleSheet.create({
   },
   actionsRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'stretch',
     gap: 8,
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
   },
   actionBtn: {
-    width: 36,
-    height: 36,
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 8,
+    paddingHorizontal: 6,
     borderRadius: 10,
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 1,
   },
+  actionLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    textAlign: 'center',
+    marginTop: 4,
+  },
   assignBtn: {
     backgroundColor: '#EFF6FF',
     borderColor: '#BFDBFE',
   },
+  assignLabel: {
+    color: '#2563EB',
+  },
   historyBtn: {
     backgroundColor: '#F5F3FF',
     borderColor: '#DDD6FE',
+  },
+  historyLabel: {
+    color: '#7C3AED',
   },
 });
