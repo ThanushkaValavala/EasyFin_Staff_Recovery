@@ -722,6 +722,13 @@ exports.startWithPhoto = async (req, res) => {
       ...plannedFields,
     });
 
+    if (adminAssignmentId && AdminTaskAssignment) {
+      await AdminTaskAssignment.updateOne(
+        { _id: adminAssignmentId, staffId: agentId, status: { $ne: 'Completed' } },
+        { $set: { status: 'In Progress' } }
+      ).catch(() => {});
+    }
+
     if (initialLocation && initialLocation.latitude) {
       await TrackingPoint.create({
         sessionId, agentId, staffId,

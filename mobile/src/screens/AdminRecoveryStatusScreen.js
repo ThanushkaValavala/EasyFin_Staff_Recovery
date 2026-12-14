@@ -9,7 +9,7 @@ import {
   Linking,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as SecureStore from 'expo-secure-store';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { adminApiGet } from '../api';
@@ -63,6 +63,118 @@ function DetailRow({ label, value, isLast = false }) {
     <View style={[styles.row, !isLast && styles.rowBorder]}>
       <Text style={styles.rowLabel}>{label}</Text>
       <Text style={styles.rowValue}>{value}</Text>
+    </View>
+  );
+}
+
+function WeekRowLine({ iconLib = 'mci', iconName, text }) {
+  return (
+    <View style={styles.weekDetailLine}>
+      {iconLib === 'ion' ? (
+        <Ionicons name={iconName} size={14} color="#0F172A" style={styles.weekDetailIcon} />
+      ) : (
+        <MaterialCommunityIcons name={iconName} size={14} color="#0F172A" style={styles.weekDetailIcon} />
+      )}
+      <Text style={styles.weekDetailText}>{text}</Text>
+    </View>
+  );
+}
+
+function getWeekHeaderStatus(week) {
+  if (!week || week.assignmentStatus !== 'Assigned') {
+    return { label: 'Not assigned', isCompleted: false };
+  }
+  if (week.recoveryStatus === 'Completed') {
+    return { label: 'Completed', isCompleted: true };
+  }
+  if (week.recoveryStatus === 'In Progress') {
+    return { label: 'In Progress', isCompleted: false };
+  }
+  return { label: 'Not yet started', isCompleted: false };
+}
+
+function WeekSection({ week, isLast }) {
+  const { label: statusLabel, isCompleted } = getWeekHeaderStatus(week);
+  const isAssigned = week && week.assignmentStatus === 'Assigned';
+  const agent = week?.agent || {};
+
+  return (
+    <View style={[styles.weekBlock, !isLast && styles.weekBlockBorder]}>
+      <View style={styles.weekHeaderRow}>
+        <Text style={styles.weekTitle}>Week {week.weekNumber}</Text>
+        <Text style={[styles.weekStatusText, isCompleted ? styles.weekStatusCompleted : styles.weekStatusPending]}>
+          {statusLabel}
+        </Text>
+      </View>
+
+      {!isAssigned ? (
+        <Text style={styles.weekPendingLine}>Not yet assigned</Text>
+      ) : !isCompleted ? (
+        <View style={styles.weekBody}>
+          <WeekRowLine
+            iconLib="ion"
+            iconName="person-outline"
+            text={`${agent.name || '-'} / ${agent.employeeId || '-'} / ${agent.phone || '-'}`}
+          />
+          <Text style={styles.weekPendingLine}>Assignment Status: Assigned</Text>
+          <Text style={styles.weekPendingLine}>
+            Recovery Status: {week.recoveryStatus === 'In Progress' ? 'In Progress' : 'Not yet started'}
+          </Text>
+        </View>
+      ) : (
+        <View style={styles.weekBody}>
+          <WeekRowLine
+            iconLib="ion"
+            iconName="person-outline"
+            text={`${agent.name || '-'} / ${agent.employeeId || '-'} / ${agent.phone || '-'}`}
+          />
+
+          {week.outcome === 'Met' ? (
+            <>
+              <WeekRowLine iconName="handshake-outline" text="Customer was met" />
+              {week.paymentStatus === 'FULLY_PAID' ? (
+                <WeekRowLine iconName="wallet-outline" text="Fully paid" />
+              ) : week.paymentStatus === 'PARTIALLY_PAID' ? (
+                <>
+                  <WeekRowLine iconName="wallet-outline" text="Partially paid" />
+                  {week.customerFollowUpDate ? (
+                    <WeekRowLine
+                      iconName="calendar-outline"
+                      text={`Follow-up date given by customer: ${formatDateValue(week.customerFollowUpDate)}`}
+                    />
+                  ) : null}
+                  {week.promisedAmount !== null && week.promisedAmount !== undefined ? (
+                    <WeekRowLine
+                      iconName="currency-inr"
+                      text={`Promised amount: ${formatAmountValue(week.promisedAmount)}`}
+                    />
+                  ) : null}
+                </>
+              ) : week.paymentStatus === 'NOT_PAID' ? (
+                <>
+                  <WeekRowLine iconName="wallet-outline" text="Money not paid" />
+                  {week.customerFollowUpDate ? (
+                    <WeekRowLine
+                      iconName="calendar-outline"
+                      text={`Follow-up date given by customer: ${formatDateValue(week.customerFollowUpDate)}`}
+                    />
+                  ) : null}
+                </>
+              ) : null}
+            </>
+          ) : week.outcome === 'Not Met' ? (
+            <>
+              <WeekRowLine iconName="handshake-outline" text="Customer was not met" />
+              {week.agentFollowUpDate ? (
+                <WeekRowLine
+                  iconName="calendar-outline"
+                  text={`Follow-up date given by agent: ${formatDateValue(week.agentFollowUpDate)}`}
+                />
+              ) : null}
+            </>
+          ) : null}
+        </View>
+      )}
     </View>
   );
 }
@@ -145,19 +257,16 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
     }
   };
 
-  const assignmentStatus = statusData?.assignmentStatus || 'Not Assigned';
-  const isAssigned = assignmentStatus === 'Assigned';
-  const agentName = statusData?.agent?.name || '-';
-  const agentEmpId = statusData?.agent?.employeeId || '-';
-  const recoveryStatus = statusData?.recoveryStatus || 'Not Started';
-  const remarksText =
-    typeof statusData?.remarks === 'string' && statusData.remarks.trim()
-      ? statusData.remarks.trim()
-      : 'No remarks available';
   const outcome = statusData?.outcome || null;
   const recoveryForm = statusData?.recoveryForm || null;
   const formAvailable = Boolean(statusData?.formAvailable && outcome === 'Met' && recoveryForm);
-  const nextFollowUpDate = statusData?.nextFollowUpDate || null;
+  const weeks = Array.isArray(statusData?.weeks) && statusData.weeks.length === 4
+    ? statusData.weeks
+    : [1, 2, 3, 4].map((w) => ({
+        weekNumber: w,
+        assignmentStatus: 'Not Assigned',
+        recoveryStatus: 'Not yet assigned',
+      }));
 
   return (
     <View style={styles.container}>
@@ -200,143 +309,43 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
           <View style={styles.card}>
             <SectionHeader icon="trending-up-outline" title="Status Summary" />
             <View style={styles.cardBody}>
-              <DetailRow
-                label="Assignment Status"
-                value={assignmentStatus}
-              />
-              {isAssigned ? (
-                <DetailRow
-                  label="Assigned Agent"
-                  value={`Assigned Agent: ${agentName} (${agentEmpId})`}
+              {weeks.map((week, idx) => (
+                <WeekSection
+                  key={String(week.weekNumber || idx + 1)}
+                  week={week}
+                  isLast={idx === weeks.length - 1}
                 />
-              ) : null}
-              <DetailRow
-                label="Recovery Status"
-                value={`Recovery Status: ${recoveryStatus}`}
-                isLast
-              />
+              ))}
             </View>
           </View>
 
-          <View style={styles.card}>
-            <SectionHeader icon="chatbox-ellipses-outline" title="Recovery Remarks" />
-            <View style={styles.cardBody}>
-              <Text style={styles.remarksBody}>{remarksText}</Text>
-            </View>
-          </View>
-
-          {outcome ? (
-            <View style={styles.card}>
-              <SectionHeader icon="checkmark-circle-outline" title="Customer Outcome" />
-              <View style={styles.cardBody}>
-                <DetailRow
-                  label="Customer Outcome"
-                  value={
-                    outcome === 'Met'
-                      ? 'Customer Met'
-                      : outcome === 'Not Met'
-                      ? 'Customer Not Met'
-                      : outcome
-                  }
-                  isLast={outcome !== 'Not Met'}
-                />
-                {outcome === 'Not Met' ? (
-                  <DetailRow
-                    label="Follow-up Date"
-                    value={formatDateValue(nextFollowUpDate)}
-                    isLast
-                  />
-                ) : null}
-              </View>
-            </View>
-          ) : null}
-
-          {outcome === 'Met' && recoveryForm ? (
-            <View style={styles.card}>
-              <SectionHeader icon="document-attach-outline" title="Recovery Form" />
-              <View style={styles.cardBody}>
-                {isNewRecoveryForm(recoveryForm) ? (
+          {formAvailable ? (
+            <View style={styles.downloadWrap}>
+              <TouchableOpacity
+                style={[styles.downloadBtn, formDownloading && styles.downloadBtnDisabled]}
+                onPress={handleDownloadForm}
+                disabled={formDownloading}
+                activeOpacity={0.8}
+              >
+                {formDownloading ? (
                   <>
-                    {buildRecoveryFormDisplayRows(
-                      { recoveryForm },
-                      { includeRemarks: !(typeof statusData?.remarks === 'string' && statusData.remarks.trim()) }
-                    ).map((row) => (
-                      <DetailRow key={row.key} label={row.label} value={row.value} />
-                    ))}
-                    <DetailRow
-                      label="Submitted on"
-                      value={formatDateValue(recoveryForm.submittedAt)}
-                      isLast
-                    />
+                    <ActivityIndicator size="small" color="#FFFFFF" style={{ marginRight: 8 }} />
+                    <Text style={styles.downloadBtnText}>Downloading...</Text>
                   </>
                 ) : (
                   <>
-                    {recoveryForm.timesAssigned != null ? (
-                      <DetailRow
-                        label="Times assigned"
-                        value={String(recoveryForm.timesAssigned)}
-                      />
-                    ) : null}
-                    {recoveryForm.timesMet != null ? (
-                      <DetailRow
-                        label="Times met"
-                        value={String(recoveryForm.timesMet)}
-                      />
-                    ) : null}
-                    <DetailRow
-                      label="Amount collected"
-                      value={formatAmountValue(recoveryForm.amountCollected)}
-                    />
-                    <DetailRow
-                      label="Next date of visit"
-                      value={formatDateValue(recoveryForm.nextVisitDate)}
-                    />
-                    <DetailRow
-                      label="Amount promised"
-                      value={formatAmountValue(recoveryForm.promisedAmount)}
-                    />
-                    <DetailRow
-                      label="Address not found"
-                      value={formatBoolValue(recoveryForm.addressNotFound)}
-                    />
-                    <DetailRow
-                      label="Submitted on"
-                      value={formatDateValue(recoveryForm.submittedAt)}
-                      isLast
-                    />
+                    <Ionicons name="download-outline" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+                    <Text style={styles.downloadBtnText}>Download Form</Text>
                   </>
                 )}
-
-                {formAvailable ? (
-                  <View style={styles.downloadWrap}>
-                    <TouchableOpacity
-                      style={[styles.downloadBtn, formDownloading && styles.downloadBtnDisabled]}
-                      onPress={handleDownloadForm}
-                      disabled={formDownloading}
-                      activeOpacity={0.8}
-                    >
-                      {formDownloading ? (
-                        <>
-                          <ActivityIndicator size="small" color="#FFFFFF" style={{ marginRight: 8 }} />
-                          <Text style={styles.downloadBtnText}>Downloading...</Text>
-                        </>
-                      ) : (
-                        <>
-                          <Ionicons name="download-outline" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
-                          <Text style={styles.downloadBtnText}>Download Form</Text>
-                        </>
-                      )}
-                    </TouchableOpacity>
-                    {formDownloadStatus === 'success' ? (
-                      <Text style={styles.downloadSuccessText}>
-                        Download started. Check your notifications or Downloads.
-                      </Text>
-                    ) : formDownloadStatus === 'error' || formDownloadError ? (
-                      <Text style={styles.downloadErrorText}>{formDownloadError}</Text>
-                    ) : null}
-                  </View>
-                ) : null}
-              </View>
+              </TouchableOpacity>
+              {formDownloadStatus === 'success' ? (
+                <Text style={styles.downloadSuccessText}>
+                  Download started. Check your notifications or Downloads.
+                </Text>
+              ) : formDownloadStatus === 'error' || formDownloadError ? (
+                <Text style={styles.downloadErrorText}>{formDownloadError}</Text>
+              ) : null}
             </View>
           ) : null}
         </ScrollView>
@@ -511,5 +520,55 @@ const styles = StyleSheet.create({
     color: '#DC2626',
     textAlign: 'center',
     fontWeight: '500',
+  },
+  weekBlock: {
+    paddingVertical: 10,
+  },
+  weekBlockBorder: {
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  weekHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  weekTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  weekStatusText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  weekStatusCompleted: {
+    color: '#16A34A',
+  },
+  weekStatusPending: {
+    color: '#64748B',
+  },
+  weekBody: {
+    gap: 3,
+  },
+  weekPendingLine: {
+    fontSize: 13,
+    color: '#64748B',
+    lineHeight: 18,
+  },
+  weekDetailLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 2,
+  },
+  weekDetailIcon: {
+    marginRight: 7,
+  },
+  weekDetailText: {
+    flex: 1,
+    fontSize: 13,
+    color: '#0F172A',
+    lineHeight: 18,
   },
 });

@@ -456,6 +456,7 @@ describe('Admin Recovery Status & Staff Admin Task Detail', { timeout: 45000 }, 
         'recoveryStatus',
         'remarks',
         'success',
+        'weeks',
       ]
     );
     assert.equal(res.body.voicePath, undefined);
