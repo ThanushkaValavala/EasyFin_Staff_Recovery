@@ -13,7 +13,12 @@ import { Ionicons } from '@expo/vector-icons';
 import * as SecureStore from 'expo-secure-store';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { adminApiGet } from '../api';
-import { formatRs, formatShortDate } from '../utils/recoveryForm';
+import {
+  buildRecoveryFormDisplayRows,
+  formatRs,
+  formatShortDate,
+  isNewRecoveryForm,
+} from '../utils/recoveryForm';
 
 function formatDateValue(val) {
   if (!val) return '-';
@@ -250,39 +255,57 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
             <View style={styles.card}>
               <SectionHeader icon="document-attach-outline" title="Recovery Form" />
               <View style={styles.cardBody}>
-                {recoveryForm.timesAssigned != null ? (
-                  <DetailRow
-                    label="Times assigned"
-                    value={String(recoveryForm.timesAssigned)}
-                  />
-                ) : null}
-                {recoveryForm.timesMet != null ? (
-                  <DetailRow
-                    label="Times met"
-                    value={String(recoveryForm.timesMet)}
-                  />
-                ) : null}
-                <DetailRow
-                  label="Amount collected"
-                  value={formatAmountValue(recoveryForm.amountCollected)}
-                />
-                <DetailRow
-                  label="Next date of visit"
-                  value={formatDateValue(recoveryForm.nextVisitDate)}
-                />
-                <DetailRow
-                  label="Amount promised"
-                  value={formatAmountValue(recoveryForm.promisedAmount)}
-                />
-                <DetailRow
-                  label="Address not found"
-                  value={formatBoolValue(recoveryForm.addressNotFound)}
-                />
-                <DetailRow
-                  label="Submitted on"
-                  value={formatDateValue(recoveryForm.submittedAt)}
-                  isLast
-                />
+                {isNewRecoveryForm(recoveryForm) ? (
+                  <>
+                    {buildRecoveryFormDisplayRows(
+                      { recoveryForm },
+                      { includeRemarks: !(typeof statusData?.remarks === 'string' && statusData.remarks.trim()) }
+                    ).map((row) => (
+                      <DetailRow key={row.key} label={row.label} value={row.value} />
+                    ))}
+                    <DetailRow
+                      label="Submitted on"
+                      value={formatDateValue(recoveryForm.submittedAt)}
+                      isLast
+                    />
+                  </>
+                ) : (
+                  <>
+                    {recoveryForm.timesAssigned != null ? (
+                      <DetailRow
+                        label="Times assigned"
+                        value={String(recoveryForm.timesAssigned)}
+                      />
+                    ) : null}
+                    {recoveryForm.timesMet != null ? (
+                      <DetailRow
+                        label="Times met"
+                        value={String(recoveryForm.timesMet)}
+                      />
+                    ) : null}
+                    <DetailRow
+                      label="Amount collected"
+                      value={formatAmountValue(recoveryForm.amountCollected)}
+                    />
+                    <DetailRow
+                      label="Next date of visit"
+                      value={formatDateValue(recoveryForm.nextVisitDate)}
+                    />
+                    <DetailRow
+                      label="Amount promised"
+                      value={formatAmountValue(recoveryForm.promisedAmount)}
+                    />
+                    <DetailRow
+                      label="Address not found"
+                      value={formatBoolValue(recoveryForm.addressNotFound)}
+                    />
+                    <DetailRow
+                      label="Submitted on"
+                      value={formatDateValue(recoveryForm.submittedAt)}
+                      isLast
+                    />
+                  </>
+                )}
 
                 {formAvailable ? (
                   <View style={styles.downloadWrap}>

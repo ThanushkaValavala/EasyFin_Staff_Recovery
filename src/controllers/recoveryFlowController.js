@@ -114,9 +114,12 @@ const parseCustomerMetBlock = (body, hasVoice = false) => {
  *         { ok: true, recoveryForm } when valid,
  *      or { ok: false, status: 400, message } on invalid input.
  */
-const validateFormAmount = (value, fieldLabel) => {
+const validateFormAmount = (value, fieldLabel, { requirePositive = false } = {}) => {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
     return { ok: false, message: `recoveryForm.${fieldLabel} must be a non-negative number.` };
+  }
+  if (requirePositive && value <= 0) {
+    return { ok: false, message: `recoveryForm.${fieldLabel} must be greater than 0.` };
   }
   if (Math.floor(value) > 999999999) {
     return { ok: false, message: `recoveryForm.${fieldLabel} cannot exceed 9 digits before the decimal point.` };
@@ -126,6 +129,20 @@ const validateFormAmount = (value, fieldLabel) => {
   }
   return { ok: true, value: Math.round(value * 100) / 100 };
 };
+
+const validateFormDateKey = (value, fieldLabel) => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return { ok: false, message: `recoveryForm.${fieldLabel} must be in YYYY-MM-DD format.` };
+  }
+  const [y, m, d] = value.split('-').map((n) => parseInt(n, 10));
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+    return { ok: false, message: `recoveryForm.${fieldLabel} must be a valid calendar date.` };
+  }
+  return { ok: true, value };
+};
+
+const VALID_PAYMENT_STATUSES = new Set(['FULLY_PAID', 'PARTIALLY_PAID', 'NOT_PAID']);
 
 const parseRecoveryForm = (raw) => {
   if (raw === undefined || raw === null || raw === '') {
@@ -145,46 +162,13 @@ const parseRecoveryForm = (raw) => {
     return { ok: false, status: 400, message: 'recoveryForm must be an object.' };
   }
 
-  if (obj.visitsCount !== undefined) {
-    if (
-      typeof obj.visitsCount !== 'number' ||
-      !Number.isInteger(obj.visitsCount) ||
-      obj.visitsCount < 0 ||
-      obj.visitsCount > 99
-    ) {
-      return { ok: false, status: 400, message: 'recoveryForm.visitsCount must be an integer between 0 and 99.' };
-    }
-  }
-
-  if (obj.visitsMetCount !== undefined) {
-    const maxMet = obj.visitsCount !== undefined ? obj.visitsCount : 99;
-    if (
-      typeof obj.visitsMetCount !== 'number' ||
-      !Number.isInteger(obj.visitsMetCount) ||
-      obj.visitsMetCount < 0 ||
-      obj.visitsMetCount > maxMet
-    ) {
-      return { ok: false, status: 400, message: 'recoveryForm.visitsMetCount must be an integer between 0 and visitsCount.' };
-    }
-  }
-
-  const colRes = validateFormAmount(obj.amountCollected, 'amountCollected');
-  if (!colRes.ok) return { ok: false, status: 400, message: colRes.message };
-
-  const promRes = validateFormAmount(obj.promisedAmount, 'promisedAmount');
-  if (!promRes.ok) return { ok: false, status: 400, message: promRes.message };
-
-  if (typeof obj.nextVisitDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(obj.nextVisitDate)) {
-    return { ok: false, status: 400, message: 'recoveryForm.nextVisitDate must be in YYYY-MM-DD format.' };
-  }
-  const [y, m, d] = obj.nextVisitDate.split('-').map((n) => parseInt(n, 10));
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
-    return { ok: false, status: 400, message: 'recoveryForm.nextVisitDate must be a valid calendar date.' };
-  }
-
-  if (typeof obj.addressNotFound !== 'boolean') {
-    return { ok: false, status: 400, message: 'recoveryForm.addressNotFound must be a boolean.' };
+  const paymentStatus = typeof obj.paymentStatus === 'string' ? obj.paymentStatus.trim() : '';
+  if (!VALID_PAYMENT_STATUSES.has(paymentStatus)) {
+    return {
+      ok: false,
+      status: 400,
+      message: 'recoveryForm.paymentStatus must be FULLY_PAID, PARTIALLY_PAID, or NOT_PAID.',
+    };
   }
 
   let submittedAt = new Date();
@@ -196,19 +180,75 @@ const parseRecoveryForm = (raw) => {
     submittedAt = subDate;
   }
 
-  const recoveryForm = {
-    amountCollected: colRes.value,
-    nextVisitDate: obj.nextVisitDate,
-    promisedAmount: promRes.value,
-    addressNotFound: obj.addressNotFound,
-    submittedAt,
-  };
-  if (obj.visitsCount !== undefined) recoveryForm.visitsCount = obj.visitsCount;
-  if (obj.visitsMetCount !== undefined) recoveryForm.visitsMetCount = obj.visitsMetCount;
+  // Client-sent timesAssigned / timesMet are intentionally ignored; server derives them from DB.
+  if (paymentStatus === 'FULLY_PAID') {
+    const paidRes = validateFormAmount(obj.amountPaid, 'amountPaid', { requirePositive: true });
+    if (!paidRes.ok) return { ok: false, status: 400, message: paidRes.message };
+    return {
+      ok: true,
+      recoveryForm: {
+        paymentStatus: 'FULLY_PAID',
+        amountPaid: paidRes.value,
+        promisedPaymentDate: null,
+        promisedAmount: null,
+        followUpMentioned: null,
+        followUpDate: null,
+        submittedAt,
+      },
+    };
+  }
+
+  if (paymentStatus === 'PARTIALLY_PAID') {
+    const paidRes = validateFormAmount(obj.amountPaid, 'amountPaid', { requirePositive: true });
+    if (!paidRes.ok) return { ok: false, status: 400, message: paidRes.message };
+
+    const promDateRes = validateFormDateKey(obj.promisedPaymentDate, 'promisedPaymentDate');
+    if (!promDateRes.ok) return { ok: false, status: 400, message: promDateRes.message };
+
+    const promAmtRes = validateFormAmount(obj.promisedAmount, 'promisedAmount', { requirePositive: true });
+    if (!promAmtRes.ok) return { ok: false, status: 400, message: promAmtRes.message };
+
+    return {
+      ok: true,
+      recoveryForm: {
+        paymentStatus: 'PARTIALLY_PAID',
+        amountPaid: paidRes.value,
+        promisedPaymentDate: promDateRes.value,
+        promisedAmount: promAmtRes.value,
+        followUpMentioned: null,
+        followUpDate: null,
+        submittedAt,
+      },
+    };
+  }
+
+  // NOT_PAID
+  if (obj.amountPaid !== undefined && obj.amountPaid !== null) {
+    const checkPaid = validateFormAmount(obj.amountPaid, 'amountPaid');
+    if (!checkPaid.ok) return { ok: false, status: 400, message: checkPaid.message };
+  }
+  if (typeof obj.followUpMentioned !== 'boolean') {
+    return { ok: false, status: 400, message: 'recoveryForm.followUpMentioned must be a boolean.' };
+  }
+
+  let followUpDate = null;
+  if (obj.followUpMentioned === true) {
+    const fupDateRes = validateFormDateKey(obj.followUpDate, 'followUpDate');
+    if (!fupDateRes.ok) return { ok: false, status: 400, message: fupDateRes.message };
+    followUpDate = fupDateRes.value;
+  }
 
   return {
     ok: true,
-    recoveryForm,
+    recoveryForm: {
+      paymentStatus: 'NOT_PAID',
+      amountPaid: 0,
+      promisedPaymentDate: null,
+      promisedAmount: null,
+      followUpMentioned: obj.followUpMentioned,
+      followUpDate,
+      submittedAt,
+    },
   };
 };
 
@@ -236,12 +276,13 @@ const validateNextFollowUpDate = (raw) => {
   return { ok: true, value: raw };
 };
 
-const attachServerVisitStats = async (recoveryForm, models, customerId, excludeSessionId) => {
+const attachServerVisitStats = async (recoveryForm, models, customerId, excludeSessionId, visitRemarks = '') => {
   const { timesAssigned, timesMet } = await getVisitStats(models, customerId, excludeSessionId);
   return {
     ...recoveryForm,
     timesAssigned,
     timesMet,
+    customerConversationRemarks: String(visitRemarks || '').trim().slice(0, MAX_VISIT_REMARKS_LENGTH),
   };
 };
 
@@ -856,7 +897,7 @@ exports.finishSession = async (req, res) => {
     if (rfBlock.ok === true) {
       if (cmBlock.ok === true && cmBlock.customerMet === true) {
         const custLookupId = session.customerRefId || session.adminLoanRef || session.customerId;
-        session.recoveryForm = await attachServerVisitStats(rfBlock.recoveryForm, req.models, custLookupId, session.sessionId);
+        session.recoveryForm = await attachServerVisitStats(rfBlock.recoveryForm, req.models, custLookupId, session.sessionId, session.visitRemarks);
       } else {
         session.recoveryForm = rfBlock.recoveryForm;
       }
@@ -1060,7 +1101,7 @@ exports.finishSessionWalk = async (req, res) => {
     if (rfBlock.ok === true) {
       if (cmBlock.ok === true && cmBlock.customerMet === true) {
         const custLookupId = session.customerRefId || session.adminLoanRef || session.customerId;
-        session.recoveryForm = await attachServerVisitStats(rfBlock.recoveryForm, req.models, custLookupId, session.sessionId);
+        session.recoveryForm = await attachServerVisitStats(rfBlock.recoveryForm, req.models, custLookupId, session.sessionId, session.visitRemarks);
       } else {
         session.recoveryForm = rfBlock.recoveryForm;
       }
@@ -1310,7 +1351,7 @@ exports.syncOfflineSession = async (req, res) => {
       if (rfBlock1.ok === true) {
         if (cmBlock1.ok === true && cmBlock1.customerMet === true) {
           const custLookupId = existing.customerRefId || existing.adminLoanRef || existing.customerId;
-          existing.recoveryForm = await attachServerVisitStats(rfBlock1.recoveryForm, req.models, custLookupId, existing.sessionId);
+          existing.recoveryForm = await attachServerVisitStats(rfBlock1.recoveryForm, req.models, custLookupId, existing.sessionId, existing.visitRemarks);
         } else {
           existing.recoveryForm = rfBlock1.recoveryForm;
         }
@@ -1527,7 +1568,7 @@ exports.syncOfflineSession = async (req, res) => {
     if (rfBlock2.ok === true) {
       if (cmBlock2.ok === true && cmBlock2.customerMet === true) {
         const custLookupId = customerRefId || adminLoanRef || customerId;
-        createPayload.recoveryForm = await attachServerVisitStats(rfBlock2.recoveryForm, req.models, custLookupId, sessionId);
+        createPayload.recoveryForm = await attachServerVisitStats(rfBlock2.recoveryForm, req.models, custLookupId, sessionId, visitRemarks);
       } else {
         createPayload.recoveryForm = rfBlock2.recoveryForm;
       }

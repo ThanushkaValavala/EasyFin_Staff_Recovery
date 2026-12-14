@@ -88,14 +88,25 @@ const recoverySessionSchema = new mongoose.Schema(
     recoveryForm: {
       type: new mongoose.Schema(
         {
+          // Legacy fields (kept for older records)
           visitsCount: { type: Number },
           visitsMetCount: { type: Number },
-          timesAssigned: { type: Number },
-          timesMet: { type: Number },
           amountCollected: { type: Number },
           nextVisitDate: { type: String },
-          promisedAmount: { type: Number },
           addressNotFound: { type: Boolean },
+          // Shared / current Met form fields
+          timesAssigned: { type: Number },
+          timesMet: { type: Number },
+          paymentStatus: {
+            type: String,
+            enum: ['FULLY_PAID', 'PARTIALLY_PAID', 'NOT_PAID'],
+          },
+          amountPaid: { type: Number },
+          promisedPaymentDate: { type: String },
+          promisedAmount: { type: Number },
+          followUpMentioned: { type: Boolean },
+          followUpDate: { type: String },
+          customerConversationRemarks: { type: String },
           submittedAt: { type: Date }
         },
         { _id: false }

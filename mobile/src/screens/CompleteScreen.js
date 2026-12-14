@@ -27,8 +27,8 @@ import {
 import {
   INITIAL_RECOVERY_FORM_DRAFT,
   computeCompleteScreenState,
-  formatRs,
   formatShortDate,
+  summarizeRecoveryForm,
 } from '../utils/recoveryForm';
 
 const MapsModule = ROUTE_SNAPSHOT_ENABLED ? require('react-native-maps') : null;
@@ -1070,7 +1070,14 @@ export default function CompleteScreen({ route, navigation }) {
             customerNames,
             metAt: metAt.trim() || null,
             notMetReason: customerMet ? null : (finalNotMetReason || null),
-            recoveryForm: customerMet === true ? recoveryForm : null,
+            recoveryForm:
+              customerMet === true && recoveryForm
+                ? {
+                    ...recoveryForm,
+                    customerConversationRemarks:
+                      recoveryForm.customerConversationRemarks || finalRemarks || '',
+                  }
+                : null,
             nextFollowUpDate: customerMet === false ? nextFollowUpDate : null,
             points: allPoints || [],
             _syncStatus: 'PENDING',
@@ -1435,7 +1442,7 @@ export default function CompleteScreen({ route, navigation }) {
                     </TouchableOpacity>
                   </View>
                   <Text style={styles.formSubmittedSummary}>
-                    Collected: {formatRs(recoveryForm.amountCollected)} · Next visit: {formatShortDate(recoveryForm.nextVisitDate)} · Promised: {formatRs(recoveryForm.promisedAmount)} · Address not found: {recoveryForm.addressNotFound ? 'Yes' : 'No'}
+                    {summarizeRecoveryForm(recoveryForm)}
                   </Text>
                 </View>
               ) : (
@@ -1556,6 +1563,7 @@ export default function CompleteScreen({ route, navigation }) {
         onClose={() => setFormModalVisible(false)}
         visitStats={visitStats}
         visitStatsLoading={visitStatsLoading}
+        submitting={submitting}
       />
 
       <Modal

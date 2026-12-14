@@ -282,18 +282,28 @@ async function buildFormPdf(session, agent, branchName, options = {}) {
   }
 
   const rf = session.recoveryForm;
+  const isNewForm =
+    rf.paymentStatus === 'FULLY_PAID' ||
+    rf.paymentStatus === 'PARTIALLY_PAID' ||
+    rf.paymentStatus === 'NOT_PAID';
+  const formatPaymentStatusPdf = (status) => {
+    if (status === 'FULLY_PAID') return 'Fully Paid';
+    if (status === 'PARTIALLY_PAID') return 'Partially Paid';
+    if (status === 'NOT_PAID') return 'Not Paid';
+    return '';
+  };
   const resolvedTimesAssigned =
     rf.timesAssigned !== undefined && rf.timesAssigned !== null
       ? rf.timesAssigned
       : options && options.timesAssigned !== undefined && options.timesAssigned !== null
-      ? options.timesAssigned
-      : null;
+        ? options.timesAssigned
+        : null;
   const resolvedTimesMet =
     rf.timesMet !== undefined && rf.timesMet !== null
       ? rf.timesMet
       : options && options.timesMet !== undefined && options.timesMet !== null
-      ? options.timesMet
-      : null;
+        ? options.timesMet
+        : null;
   const meta = getFormMeta(session);
   const recoveryDate = getISTParts(session.endTime || session.startTime || rf.submittedAt).dateText;
   const branchText = sanitizeHelvetica(branchName || agent?.assignedArea || '').trim() || '-';
@@ -301,7 +311,13 @@ async function buildFormPdf(session, agent, branchName, options = {}) {
   const customerText = formatCustomer(session);
   const modeText = formatMode(session);
   const outcomeText = formatOutcome(session);
-  const remarksText = sanitizeHelvetica(session.visitRemarks).trim();
+  const rawRemarksForPdf =
+    isNewForm &&
+      typeof rf.customerConversationRemarks === 'string' &&
+      rf.customerConversationRemarks.trim()
+      ? rf.customerConversationRemarks
+      : session.visitRemarks;
+  const remarksText = sanitizeHelvetica(rawRemarksForPdf).trim();
 
   const COLORS = {
     blue: '#1D4ED8',
@@ -430,16 +446,52 @@ async function buildFormPdf(session, agent, branchName, options = {}) {
     y += 10;
 
     // ── Responses bordered table ─────────────────────────────────────────────
-    const responseRows = [
-      ['Number of times assigned', resolvedTimesAssigned != null ? String(resolvedTimesAssigned) : '-'],
-      ['Number of times customer met', resolvedTimesMet != null ? String(resolvedTimesMet) : '-'],
-      ['1. Number of visits for the customer', rf.visitsCount != null ? String(rf.visitsCount) : '0'],
-      ['1a. Number of visits when the customer was met', rf.visitsMetCount != null ? String(rf.visitsMetCount) : '0'],
-      ['2. Amount collected', formatRs(rf.amountCollected)],
-      ['3. Next day to visit', formatShortDateKey(rf.nextVisitDate)],
-      ['4. Amount the customer promised to pay', formatRs(rf.promisedAmount)],
-      ['5. Address not found', rf.addressNotFound ? 'Yes' : 'No'],
-    ];
+    let responseRows;
+    if (isNewForm) {
+      responseRows = [['Payment status', formatPaymentStatusPdf(rf.paymentStatus)]];
+      if (
+        (rf.paymentStatus === 'FULLY_PAID' || rf.paymentStatus === 'PARTIALLY_PAID') &&
+        rf.amountPaid !== undefined &&
+        rf.amountPaid !== null
+      ) {
+        responseRows.push(['Amount paid', formatRs(rf.amountPaid)]);
+      }
+      if (rf.paymentStatus === 'PARTIALLY_PAID') {
+        const promDate = formatShortDateKey(rf.promisedPaymentDate);
+        if (promDate && promDate !== '-') {
+          responseRows.push(['Promised payment date', promDate]);
+        }
+        if (rf.promisedAmount !== undefined && rf.promisedAmount !== null) {
+          responseRows.push(['Promised amount', formatRs(rf.promisedAmount)]);
+        }
+      }
+      if (rf.paymentStatus === 'NOT_PAID' && typeof rf.followUpMentioned === 'boolean') {
+        responseRows.push(['Follow-up mentioned', rf.followUpMentioned ? 'Yes' : 'No']);
+        if (rf.followUpMentioned === true) {
+          const fupDate = formatShortDateKey(rf.followUpDate);
+          if (fupDate && fupDate !== '-') {
+            responseRows.push(['Follow-up date', fupDate]);
+          }
+        }
+      }
+      if (resolvedTimesAssigned != null) {
+        responseRows.push(['Number of times assigned', String(resolvedTimesAssigned)]);
+      }
+      if (resolvedTimesMet != null) {
+        responseRows.push(['Number of times customer met', String(resolvedTimesMet)]);
+      }
+    } else {
+      responseRows = [
+        ['Number of times assigned', resolvedTimesAssigned != null ? String(resolvedTimesAssigned) : '-'],
+        ['Number of times customer met', resolvedTimesMet != null ? String(resolvedTimesMet) : '-'],
+        ['1. Number of visits for the customer', rf.visitsCount != null ? String(rf.visitsCount) : '0'],
+        ['1a. Number of visits when the customer was met', rf.visitsMetCount != null ? String(rf.visitsMetCount) : '0'],
+        ['2. Amount collected', formatRs(rf.amountCollected)],
+        ['3. Next day to visit', formatShortDateKey(rf.nextVisitDate)],
+        ['4. Amount the customer promised to pay', formatRs(rf.promisedAmount)],
+        ['5. Address not found', rf.addressNotFound ? 'Yes' : 'No'],
+      ];
+    }
 
     const labelColW = contentWidth * 0.66;
     const valueColW = contentWidth - labelColW;
@@ -516,7 +568,8 @@ async function buildFormPdf(session, agent, branchName, options = {}) {
       let isFirstChunk = true;
 
       while (lineIdx < allLines.length) {
-        const headingText = isFirstChunk ? 'Remarks (English)' : 'Remarks (English) (continued)';
+        const baseHeading = isNewForm ? 'Remarks' : 'Remarks (English)';
+        const headingText = isFirstChunk ? baseHeading : `${baseHeading} (continued)`;
         doc.font('Helvetica-Bold').fontSize(11.5).fillColor(COLORS.dark)
           .text(headingText, PAGE_MARGIN, y, { lineBreak: false });
         y += 18;

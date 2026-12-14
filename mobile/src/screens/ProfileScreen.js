@@ -12,7 +12,13 @@ import { API_URL } from '../config';
 import { BADGE_COLORS } from '../utils/nlpSummarizer';
 import { cacheHistory, getCachedHistory, getPendingSessions, syncPendingSessions, getCachedAudio } from '../utils/offlineStore';
 import { VOICE_NOTES_ENABLED } from '../config/features';
-import { buildUpcomingVisitReminder, formatRs, formatShortDate } from '../utils/recoveryForm';
+import {
+  buildUpcomingVisitReminder,
+  buildRecoveryFormDisplayRows,
+  formatRs,
+  formatShortDate,
+  isNewRecoveryForm,
+} from '../utils/recoveryForm';
 import { useKeyboardInset, scrollInputIntoView } from '../utils/keyboardInset';
 
 let activeProfileVoiceCard = null; // { sessionId, stop() }
@@ -789,66 +795,80 @@ function SessionCard({ session }) {
       {/* Recovery form block under Met / Not met block */}
       {session.recoveryForm &&
       typeof session.recoveryForm === 'object' &&
-      (session.recoveryForm.visitsCount != null ||
+      (isNewRecoveryForm(session.recoveryForm) ||
+        session.recoveryForm.visitsCount != null ||
         session.recoveryForm.amountCollected != null ||
         session.recoveryForm.nextVisitDate) ? (
         <View style={styles.recoveryFormBlock}>
           <Text style={styles.recoveryFormBlockTitle}>Recovery form</Text>
-          {session.recoveryForm.visitsCount != null ? (
-            <View style={styles.recoveryFormRow}>
-              <Text style={styles.recoveryFormLabel}>Visits</Text>
-              <Text style={styles.recoveryFormValue}>
-                {session.recoveryForm.visitsCount} (met on {session.recoveryForm.visitsMetCount ?? 0})
-              </Text>
-            </View>
+          {isNewRecoveryForm(session.recoveryForm) ? (
+            buildRecoveryFormDisplayRows(session, {
+              includeRemarks: !(session.visitRemarks && String(session.visitRemarks).trim()),
+            }).map((row) => (
+              <View key={row.key} style={styles.recoveryFormRow}>
+                <Text style={styles.recoveryFormLabel}>{row.label}</Text>
+                <Text style={styles.recoveryFormValue}>{row.value}</Text>
+              </View>
+            ))
           ) : (
             <>
+              {session.recoveryForm.visitsCount != null ? (
+                <View style={styles.recoveryFormRow}>
+                  <Text style={styles.recoveryFormLabel}>Visits</Text>
+                  <Text style={styles.recoveryFormValue}>
+                    {session.recoveryForm.visitsCount} (met on {session.recoveryForm.visitsMetCount ?? 0})
+                  </Text>
+                </View>
+              ) : (
+                <>
+                  <View style={styles.recoveryFormRow}>
+                    <Text style={styles.recoveryFormLabel}>Times assigned</Text>
+                    <Text style={styles.recoveryFormValue}>
+                      {session.timesAssigned != null
+                        ? session.timesAssigned
+                        : session.recoveryForm.timesAssigned != null
+                        ? session.recoveryForm.timesAssigned
+                        : '-'}
+                    </Text>
+                  </View>
+                  <View style={styles.recoveryFormRow}>
+                    <Text style={styles.recoveryFormLabel}>Times customer met</Text>
+                    <Text style={styles.recoveryFormValue}>
+                      {session.timesMet != null
+                        ? session.timesMet
+                        : session.recoveryForm.timesMet != null
+                        ? session.recoveryForm.timesMet
+                        : '-'}
+                    </Text>
+                  </View>
+                </>
+              )}
               <View style={styles.recoveryFormRow}>
-                <Text style={styles.recoveryFormLabel}>Times assigned</Text>
+                <Text style={styles.recoveryFormLabel}>Amount collected</Text>
                 <Text style={styles.recoveryFormValue}>
-                  {session.timesAssigned != null
-                    ? session.timesAssigned
-                    : session.recoveryForm.timesAssigned != null
-                    ? session.recoveryForm.timesAssigned
-                    : '-'}
+                  {formatRs(session.recoveryForm.amountCollected)}
                 </Text>
               </View>
               <View style={styles.recoveryFormRow}>
-                <Text style={styles.recoveryFormLabel}>Times customer met</Text>
+                <Text style={styles.recoveryFormLabel}>Next visit</Text>
                 <Text style={styles.recoveryFormValue}>
-                  {session.timesMet != null
-                    ? session.timesMet
-                    : session.recoveryForm.timesMet != null
-                    ? session.recoveryForm.timesMet
-                    : '-'}
+                  {formatShortDate(session.recoveryForm.nextVisitDate) || '-'}
+                </Text>
+              </View>
+              <View style={styles.recoveryFormRow}>
+                <Text style={styles.recoveryFormLabel}>Promised amount</Text>
+                <Text style={styles.recoveryFormValue}>
+                  {formatRs(session.recoveryForm.promisedAmount)}
+                </Text>
+              </View>
+              <View style={styles.recoveryFormRow}>
+                <Text style={styles.recoveryFormLabel}>Address not found</Text>
+                <Text style={styles.recoveryFormValue}>
+                  {session.recoveryForm.addressNotFound ? 'Yes' : 'No'}
                 </Text>
               </View>
             </>
           )}
-          <View style={styles.recoveryFormRow}>
-            <Text style={styles.recoveryFormLabel}>Amount collected</Text>
-            <Text style={styles.recoveryFormValue}>
-              {formatRs(session.recoveryForm.amountCollected)}
-            </Text>
-          </View>
-          <View style={styles.recoveryFormRow}>
-            <Text style={styles.recoveryFormLabel}>Next visit</Text>
-            <Text style={styles.recoveryFormValue}>
-              {formatShortDate(session.recoveryForm.nextVisitDate) || '-'}
-            </Text>
-          </View>
-          <View style={styles.recoveryFormRow}>
-            <Text style={styles.recoveryFormLabel}>Promised amount</Text>
-            <Text style={styles.recoveryFormValue}>
-              {formatRs(session.recoveryForm.promisedAmount)}
-            </Text>
-          </View>
-          <View style={styles.recoveryFormRow}>
-            <Text style={styles.recoveryFormLabel}>Address not found</Text>
-            <Text style={styles.recoveryFormValue}>
-              {session.recoveryForm.addressNotFound ? 'Yes' : 'No'}
-            </Text>
-          </View>
           <View style={styles.recoveryFormFooter}>
             {isPending || !session.sessionId ? (
               <Text style={styles.recoveryFormPendingText}>Available after sync</Text>

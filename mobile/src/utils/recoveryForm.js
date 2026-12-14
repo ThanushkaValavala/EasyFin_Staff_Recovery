@@ -17,11 +17,178 @@ const MONTH_LONG = [
 ];
 
 export const INITIAL_RECOVERY_FORM_DRAFT = {
-  amountCollected: '',
-  nextVisitDate: '',
+  didPay: null,
+  paymentType: null,
+  amountPaid: '',
+  promisedPaymentDate: '',
   promisedAmount: '',
-  addressNotFound: null,
+  followUpMentioned: null,
+  followUpDate: '',
 };
+
+export function formatPaymentStatus(status) {
+  if (status === 'FULLY_PAID') return 'Fully Paid';
+  if (status === 'PARTIALLY_PAID') return 'Partially Paid';
+  if (status === 'NOT_PAID') return 'Not Paid';
+  return '';
+}
+
+export function isNewRecoveryForm(form) {
+  return Boolean(
+    form &&
+      typeof form === 'object' &&
+      (form.paymentStatus === 'FULLY_PAID' ||
+        form.paymentStatus === 'PARTIALLY_PAID' ||
+        form.paymentStatus === 'NOT_PAID')
+  );
+}
+
+export function isSubmittedRecoveryFormValid(form) {
+  if (!form || typeof form !== 'object') return false;
+  if (isNewRecoveryForm(form)) {
+    if (form.paymentStatus === 'FULLY_PAID') {
+      return Number.isFinite(Number(form.amountPaid)) && Number(form.amountPaid) > 0;
+    }
+    if (form.paymentStatus === 'PARTIALLY_PAID') {
+      return (
+        Number.isFinite(Number(form.amountPaid)) &&
+        Number(form.amountPaid) > 0 &&
+        isValidDateKey(form.promisedPaymentDate) &&
+        Number.isFinite(Number(form.promisedAmount)) &&
+        Number(form.promisedAmount) > 0
+      );
+    }
+    if (form.paymentStatus === 'NOT_PAID') {
+      if (form.followUpMentioned === true) {
+        return isValidDateKey(form.followUpDate);
+      }
+      return form.followUpMentioned === false;
+    }
+  }
+  return isValidDateKey(form.nextVisitDate);
+}
+
+export function summarizeRecoveryForm(form) {
+  if (!form || typeof form !== 'object') return '';
+  if (isNewRecoveryForm(form)) {
+    const parts = [formatPaymentStatus(form.paymentStatus)];
+    if (form.paymentStatus === 'FULLY_PAID') {
+      if (form.amountPaid != null) parts.push(`Amount paid: ${formatRs(form.amountPaid)}`);
+    } else if (form.paymentStatus === 'PARTIALLY_PAID') {
+      if (form.amountPaid != null) parts.push(`Amount paid: ${formatRs(form.amountPaid)}`);
+      if (form.promisedAmount != null) parts.push(`Promised: ${formatRs(form.promisedAmount)}`);
+      if (form.promisedPaymentDate) {
+        const d = formatShortDate(form.promisedPaymentDate);
+        if (d) parts.push(`Promised date: ${d}`);
+      }
+    } else if (form.paymentStatus === 'NOT_PAID') {
+      parts.push(`Follow-up: ${form.followUpMentioned ? 'Yes' : 'No'}`);
+      if (form.followUpMentioned && form.followUpDate) {
+        const d = formatShortDate(form.followUpDate);
+        if (d) parts.push(`Follow-up date: ${d}`);
+      }
+    }
+    return parts.filter(Boolean).join(' · ');
+  }
+  return `Collected: ${formatRs(form.amountCollected)} · Next visit: ${formatShortDate(form.nextVisitDate)} · Promised: ${formatRs(form.promisedAmount)} · Address not found: ${form.addressNotFound ? 'Yes' : 'No'}`;
+}
+
+export function buildRecoveryFormDisplayRows(session, { includeRemarks = true } = {}) {
+  const form = session?.recoveryForm;
+  if (!form || typeof form !== 'object') return [];
+  const rows = [];
+
+  if (isNewRecoveryForm(form)) {
+    if (includeRemarks) {
+      const remarksVal =
+        typeof form.customerConversationRemarks === 'string' && form.customerConversationRemarks.trim()
+          ? form.customerConversationRemarks.trim()
+          : '';
+      if (remarksVal) {
+        rows.push({ key: 'remarks', label: 'Remarks', value: remarksVal, multiline: true });
+      }
+    }
+    rows.push({
+      key: 'paymentStatus',
+      label: 'Payment status',
+      value: formatPaymentStatus(form.paymentStatus),
+    });
+    if (
+      (form.paymentStatus === 'FULLY_PAID' || form.paymentStatus === 'PARTIALLY_PAID') &&
+      form.amountPaid != null &&
+      Number.isFinite(Number(form.amountPaid))
+    ) {
+      rows.push({
+        key: 'amountPaid',
+        label: 'Amount paid',
+        value: formatRs(form.amountPaid),
+      });
+    }
+    if (form.paymentStatus === 'PARTIALLY_PAID') {
+      const promDate = formatShortDate(form.promisedPaymentDate);
+      if (promDate) {
+        rows.push({
+          key: 'promisedPaymentDate',
+          label: 'Promised payment date',
+          value: promDate,
+        });
+      }
+      if (form.promisedAmount != null && Number.isFinite(Number(form.promisedAmount))) {
+        rows.push({
+          key: 'promisedAmount',
+          label: 'Promised amount',
+          value: formatRs(form.promisedAmount),
+        });
+      }
+    }
+    if (form.paymentStatus === 'NOT_PAID' && typeof form.followUpMentioned === 'boolean') {
+      rows.push({
+        key: 'followUpMentioned',
+        label: 'Follow-up mentioned',
+        value: form.followUpMentioned ? 'Yes' : 'No',
+      });
+      if (form.followUpMentioned === true) {
+        const fupDate = formatShortDate(form.followUpDate);
+        if (fupDate) {
+          rows.push({
+            key: 'followUpDate',
+            label: 'Follow-up date',
+            value: fupDate,
+          });
+        }
+      }
+    }
+    const timesAssigned =
+      session?.timesAssigned != null
+        ? session.timesAssigned
+        : form.timesAssigned != null
+        ? form.timesAssigned
+        : null;
+    if (timesAssigned != null) {
+      rows.push({
+        key: 'timesAssigned',
+        label: 'Number of times assigned',
+        value: String(timesAssigned),
+      });
+    }
+    const timesMet =
+      session?.timesMet != null
+        ? session.timesMet
+        : form.timesMet != null
+        ? form.timesMet
+        : null;
+    if (timesMet != null) {
+      rows.push({
+        key: 'timesMet',
+        label: 'Number of times customer met',
+        value: String(timesMet),
+      });
+    }
+    return rows;
+  }
+
+  return rows;
+}
 
 // ── Date helpers (YYYY-MM-DD, no timezone shifts) ────────────────────────────
 
@@ -178,10 +345,11 @@ function parseWholeNumber(raw) {
   return { ok: true, value: parseInt(s, 10) };
 }
 
-function validateAmountField(raw, label) {
+function validateAmountField(raw, label, { requirePositive = false } = {}) {
   if (typeof raw === 'number') {
     if (!Number.isFinite(raw)) return { ok: false, error: `Enter a valid ${label}.` };
     if (raw < 0) return { ok: false, error: 'Amount cannot be negative.' };
+    if (requirePositive && raw <= 0) return { ok: false, error: `${label.charAt(0).toUpperCase() + label.slice(1)} must be greater than 0.` };
     if (Math.floor(raw) > 999999999) {
       return { ok: false, error: 'Up to 9 digits allowed before the decimal point.' };
     }
@@ -208,42 +376,109 @@ function validateAmountField(raw, label) {
   if (!Number.isFinite(num) || num < 0) {
     return { ok: false, error: `Enter a valid ${label}.` };
   }
+  if (requirePositive && num <= 0) {
+    return { ok: false, error: `${label.charAt(0).toUpperCase() + label.slice(1)} must be greater than 0.` };
+  }
   return { ok: true, value: Math.round(num * 100) / 100 };
 }
 
 /**
- * Validates the recovery form questions (amountCollected, nextVisitDate, promisedAmount, addressNotFound).
+ * Validates the Customer Met recovery form questions dynamically.
  * Returns { valid: true, errors: {}, value: {...} } or { valid: false, errors: {...}, value: null }.
  */
 export function validateRecoveryForm(draft, options = {}) {
   const input = draft || {};
   const errors = {};
+  const submittedAt = options.submittedAt || new Date().toISOString();
 
-  // 1. Amount collected (Rs)
-  const colRes = validateAmountField(input.amountCollected, 'amount collected');
-  if (!colRes.ok) {
-    errors.amountCollected = colRes.error;
+  // Q1: Did the customer pay the amount? (Yes / No)
+  if (input.didPay !== true && input.didPay !== false) {
+    errors.didPay = 'Please choose Yes or No.';
+    return { valid: false, errors, value: null };
   }
 
-  // 2. Next date of visit
-  const nextVisitDate = String(input.nextVisitDate || '').trim();
-  if (!nextVisitDate) {
-    errors.nextVisitDate = 'Please select next date of visit.';
-  } else if (!isValidDateKey(nextVisitDate)) {
-    errors.nextVisitDate = 'Please select a valid date.';
-  } else if (options.todayKey && nextVisitDate < options.todayKey) {
-    errors.nextVisitDate = 'Next visit date cannot be in the past.';
+  if (input.didPay === true) {
+    // Q2: How much did the customer pay? Full Amount / Partial Amount
+    if (input.paymentType !== 'FULL' && input.paymentType !== 'PARTIAL') {
+      errors.paymentType = 'Please choose Full Amount or Partial Amount.';
+      return { valid: false, errors, value: null };
+    }
+
+    const paidRes = validateAmountField(input.amountPaid, 'amount paid', { requirePositive: true });
+    if (!paidRes.ok) {
+      errors.amountPaid = paidRes.error;
+    }
+
+    if (input.paymentType === 'FULL') {
+      if (Object.keys(errors).length > 0) {
+        return { valid: false, errors, value: null };
+      }
+      return {
+        valid: true,
+        errors: {},
+        value: {
+          paymentStatus: 'FULLY_PAID',
+          amountPaid: paidRes.value,
+          promisedPaymentDate: null,
+          promisedAmount: null,
+          followUpMentioned: null,
+          followUpDate: null,
+          submittedAt,
+        },
+      };
+    }
+
+    // PARTIAL
+    const promisedPaymentDate = String(input.promisedPaymentDate || '').trim();
+    if (!promisedPaymentDate) {
+      errors.promisedPaymentDate = 'Please select promised payment date.';
+    } else if (!isValidDateKey(promisedPaymentDate)) {
+      errors.promisedPaymentDate = 'Please select a valid date.';
+    } else if (options.todayKey && promisedPaymentDate < options.todayKey) {
+      errors.promisedPaymentDate = 'Promised payment date cannot be in the past.';
+    }
+
+    const promRes = validateAmountField(input.promisedAmount, 'promised amount', { requirePositive: true });
+    if (!promRes.ok) {
+      errors.promisedAmount = promRes.error;
+    }
+
+    if (Object.keys(errors).length > 0) {
+      return { valid: false, errors, value: null };
+    }
+
+    return {
+      valid: true,
+      errors: {},
+      value: {
+        paymentStatus: 'PARTIALLY_PAID',
+        amountPaid: paidRes.value,
+        promisedPaymentDate,
+        promisedAmount: promRes.value,
+        followUpMentioned: null,
+        followUpDate: null,
+        submittedAt,
+      },
+    };
   }
 
-  // 3. Promised amount (Rs)
-  const promRes = validateAmountField(input.promisedAmount, 'promised amount');
-  if (!promRes.ok) {
-    errors.promisedAmount = promRes.error;
+  // didPay === false
+  if (input.followUpMentioned !== true && input.followUpMentioned !== false) {
+    errors.followUpMentioned = 'Please choose Yes or No.';
+    return { valid: false, errors, value: null };
   }
 
-  // 4. Address not found? (boolean)
-  if (input.addressNotFound !== true && input.addressNotFound !== false) {
-    errors.addressNotFound = 'Please choose Yes or No.';
+  let followUpDate = null;
+  if (input.followUpMentioned === true) {
+    const rawDate = String(input.followUpDate || '').trim();
+    if (!rawDate) {
+      errors.followUpDate = 'Please select follow-up date.';
+    } else if (!isValidDateKey(rawDate)) {
+      errors.followUpDate = 'Please select a valid date.';
+    } else if (options.todayKey && rawDate < options.todayKey) {
+      errors.followUpDate = 'Follow-up date cannot be in the past.';
+    }
+    followUpDate = rawDate;
   }
 
   if (Object.keys(errors).length > 0) {
@@ -254,11 +489,13 @@ export function validateRecoveryForm(draft, options = {}) {
     valid: true,
     errors: {},
     value: {
-      amountCollected: colRes.value,
-      nextVisitDate,
-      promisedAmount: promRes.value,
-      addressNotFound: input.addressNotFound,
-      submittedAt: options.submittedAt || new Date().toISOString(),
+      paymentStatus: 'NOT_PAID',
+      amountPaid: 0,
+      promisedPaymentDate: null,
+      promisedAmount: null,
+      followUpMentioned: input.followUpMentioned,
+      followUpDate,
+      submittedAt,
     },
   };
 }
@@ -267,12 +504,33 @@ export function recoveryFormToDraft(form) {
   if (!form || typeof form !== 'object') {
     return { ...INITIAL_RECOVERY_FORM_DRAFT };
   }
-  return {
-    amountCollected: form.amountCollected != null ? String(form.amountCollected) : '',
-    nextVisitDate: form.nextVisitDate || '',
-    promisedAmount: form.promisedAmount != null ? String(form.promisedAmount) : '',
-    addressNotFound: typeof form.addressNotFound === 'boolean' ? form.addressNotFound : null,
-  };
+  if (form.paymentStatus === 'FULLY_PAID') {
+    return {
+      ...INITIAL_RECOVERY_FORM_DRAFT,
+      didPay: true,
+      paymentType: 'FULL',
+      amountPaid: form.amountPaid != null ? String(form.amountPaid) : '',
+    };
+  }
+  if (form.paymentStatus === 'PARTIALLY_PAID') {
+    return {
+      ...INITIAL_RECOVERY_FORM_DRAFT,
+      didPay: true,
+      paymentType: 'PARTIAL',
+      amountPaid: form.amountPaid != null ? String(form.amountPaid) : '',
+      promisedPaymentDate: form.promisedPaymentDate || '',
+      promisedAmount: form.promisedAmount != null ? String(form.promisedAmount) : '',
+    };
+  }
+  if (form.paymentStatus === 'NOT_PAID') {
+    return {
+      ...INITIAL_RECOVERY_FORM_DRAFT,
+      didPay: false,
+      followUpMentioned: typeof form.followUpMentioned === 'boolean' ? form.followUpMentioned : null,
+      followUpDate: form.followUpDate || '',
+    };
+  }
+  return { ...INITIAL_RECOVERY_FORM_DRAFT };
 }
 
 // ── CompleteScreen enabled-state rules ───────────────────────────────────────
@@ -294,11 +552,7 @@ export function computeCompleteScreenState({
   const proofPhotoReady = Boolean(hasProofPhoto);
   const optionChosen = customerMet !== null && customerMet !== undefined;
   const remarksValid = trimmedRemarks.length > 0;
-  const hasSubmittedForm = Boolean(
-    recoveryForm &&
-      typeof recoveryForm === 'object' &&
-      isValidDateKey(recoveryForm.nextVisitDate)
-  );
+  const hasSubmittedForm = isSubmittedRecoveryFormValid(recoveryForm);
   const hasFollowUpDate = isValidDateKey(nextFollowUpDate);
   const outcomeStepReady =
     customerMet === true

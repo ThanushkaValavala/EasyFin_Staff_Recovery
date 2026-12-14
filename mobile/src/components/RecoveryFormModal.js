@@ -28,15 +28,19 @@ export default function RecoveryFormModal({
   onClose,
   visitStats = null,
   visitStatsLoading = false,
+  submitting = false,
 }) {
   const [errors, setErrors] = useState({});
-  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [activeCalendar, setActiveCalendar] = useState(null); // null | 'promisedPaymentDate' | 'followUpDate'
+  const [localSubmitting, setLocalSubmitting] = useState(false);
   const keyboardHeight = useKeyboardInset();
   const scrollViewRef = useRef(null);
   const scrollYRef = useRef(0);
   const focusedInputRef = useRef(null);
-  const amountCollectedInputRef = useRef(null);
+  const amountPaidInputRef = useRef(null);
   const promisedAmountInputRef = useRef(null);
+
+  const isBusy = Boolean(submitting || localSubmitting);
 
   const scrollFocusedIntoView = (kbHeight, inputRef) => {
     if (!inputRef || kbHeight <= 0) return;
@@ -50,10 +54,12 @@ export default function RecoveryFormModal({
   useEffect(() => {
     if (visible) {
       setErrors({});
-      setCalendarOpen(false);
+      setActiveCalendar(null);
+      setLocalSubmitting(false);
     } else {
       focusedInputRef.current = null;
       scrollYRef.current = 0;
+      setLocalSubmitting(false);
     }
   }, [visible]);
 
@@ -88,17 +94,91 @@ export default function RecoveryFormModal({
     }
   };
 
+  const handleSelectDidPay = (val) => {
+    if (draft.didPay === val) return;
+    const next = {
+      didPay: val,
+      paymentType: null,
+      amountPaid: '',
+      promisedPaymentDate: '',
+      promisedAmount: '',
+      followUpMentioned: null,
+      followUpDate: '',
+    };
+    onChangeDraft(next);
+    setActiveCalendar(null);
+    setErrors({});
+  };
+
+  const handleSelectPaymentType = (type) => {
+    if (draft.paymentType === type) return;
+    const next = {
+      ...draft,
+      paymentType: type,
+      ...(type === 'FULL'
+        ? { promisedPaymentDate: '', promisedAmount: '' }
+        : {}),
+    };
+    onChangeDraft(next);
+    setActiveCalendar(null);
+    setErrors((prev) => {
+      const copy = { ...prev };
+      delete copy.paymentType;
+      if (type === 'FULL') {
+        delete copy.promisedPaymentDate;
+        delete copy.promisedAmount;
+      }
+      return copy;
+    });
+  };
+
+  const handleSelectFollowUpMentioned = (val) => {
+    if (draft.followUpMentioned === val) return;
+    const next = {
+      ...draft,
+      followUpMentioned: val,
+      ...(val === false ? { followUpDate: '' } : {}),
+    };
+    onChangeDraft(next);
+    setActiveCalendar(null);
+    setErrors((prev) => {
+      const copy = { ...prev };
+      delete copy.followUpMentioned;
+      if (val === false) delete copy.followUpDate;
+      return copy;
+    });
+  };
+
   const handleSubmit = () => {
+    if (isBusy) return;
     const res = validateRecoveryForm(draft, { todayKey: getTodayISTKey() });
     if (!res.valid) {
       setErrors(res.errors);
       return;
     }
     setErrors({});
-    onSubmit(res.value);
+    setLocalSubmitting(true);
+    try {
+      onSubmit(res.value);
+    } finally {
+      setLocalSubmitting(false);
+    }
   };
 
-  const formattedNextDate = draft.nextVisitDate ? formatShortDate(draft.nextVisitDate) : '';
+  const calendarSelectedDate =
+    activeCalendar === 'promisedPaymentDate'
+      ? draft.promisedPaymentDate
+      : activeCalendar === 'followUpDate'
+      ? draft.followUpDate
+      : '';
+
+  const formattedPromisedDate = draft.promisedPaymentDate
+    ? formatShortDate(draft.promisedPaymentDate)
+    : '';
+  const formattedFollowUpDate = draft.followUpDate
+    ? formatShortDate(draft.followUpDate)
+    : '';
+
   const timesAssignedText =
     visitStats && visitStats.timesAssigned != null ? String(visitStats.timesAssigned) : 'Not available';
   const timesMetText =
@@ -110,9 +190,9 @@ export default function RecoveryFormModal({
       transparent
       animationType="slide"
       onRequestClose={() => {
-        if (calendarOpen) {
-          setCalendarOpen(false);
-        } else {
+        if (activeCalendar) {
+          setActiveCalendar(null);
+        } else if (!isBusy) {
           onClose && onClose();
         }
       }}
@@ -131,6 +211,7 @@ export default function RecoveryFormModal({
               </View>
               <TouchableOpacity
                 onPress={onClose}
+                disabled={isBusy}
                 style={styles.closeBtn}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 activeOpacity={0.7}
@@ -180,84 +261,23 @@ export default function RecoveryFormModal({
                 </View>
               </View>
 
-              {/* 1. Amount collected (Rs) */}
+              {/* Q1. Did the customer pay the amount? */}
               <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Amount collected (Rs) *</Text>
-                <TextInput
-                  ref={amountCollectedInputRef}
-                  style={[styles.input, errors.amountCollected && styles.inputError]}
-                  value={draft.amountCollected}
-                  onChangeText={(t) => updateField('amountCollected', t)}
-                  onFocus={() => handleInputFocus(amountCollectedInputRef)}
-                  onBlur={() => handleInputBlur(amountCollectedInputRef)}
-                  placeholder="e.g. 500"
-                  placeholderTextColor="#94A3B8"
-                  keyboardType="decimal-pad"
-                />
-                {errors.amountCollected ? (
-                  <Text style={styles.errorText}>{errors.amountCollected}</Text>
-                ) : null}
-              </View>
-
-              {/* 2. Next date of visit */}
-              <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Next date of visit *</Text>
-                <TouchableOpacity
-                  style={[styles.dateField, errors.nextVisitDate && styles.inputError]}
-                  onPress={() => setCalendarOpen(true)}
-                  activeOpacity={0.75}
-                >
-                  <Ionicons
-                    name="calendar-outline"
-                    size={18}
-                    color={formattedNextDate ? '#2563EB' : '#64748B'}
-                    style={{ marginRight: 8 }}
-                  />
-                  <Text style={formattedNextDate ? styles.dateValueText : styles.datePlaceholder}>
-                    {formattedNextDate || 'Tap to pick date'}
-                  </Text>
-                  <Ionicons name="chevron-down" size={16} color="#94A3B8" />
-                </TouchableOpacity>
-                {errors.nextVisitDate ? (
-                  <Text style={styles.errorText}>{errors.nextVisitDate}</Text>
-                ) : null}
-              </View>
-
-              {/* 3. Promised amount (Rs) */}
-              <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Amount promised by customer (Rs) *</Text>
-                <TextInput
-                  ref={promisedAmountInputRef}
-                  style={[styles.input, errors.promisedAmount && styles.inputError]}
-                  value={draft.promisedAmount}
-                  onChangeText={(t) => updateField('promisedAmount', t)}
-                  onFocus={() => handleInputFocus(promisedAmountInputRef)}
-                  onBlur={() => handleInputBlur(promisedAmountInputRef)}
-                  placeholder="e.g. 2000"
-                  placeholderTextColor="#94A3B8"
-                  keyboardType="decimal-pad"
-                />
-                {errors.promisedAmount ? (
-                  <Text style={styles.errorText}>{errors.promisedAmount}</Text>
-                ) : null}
-              </View>
-
-              {/* 5. Address not found? */}
-              <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Address not found? *</Text>
+                <Text style={styles.label}>Did the customer pay the amount? *</Text>
                 <View style={styles.toggleRow}>
                   <TouchableOpacity
                     style={[
                       styles.toggleBtn,
-                      draft.addressNotFound === true && styles.toggleBtnSelected,
+                      draft.didPay === true && styles.toggleBtnSelected,
                     ]}
-                    onPress={() => updateField('addressNotFound', true)}
+                    onPress={() => handleSelectDidPay(true)}
+                    disabled={isBusy}
                     activeOpacity={0.8}
                   >
                     <Text
                       style={[
                         styles.toggleText,
-                        draft.addressNotFound === true && styles.toggleTextSelected,
+                        draft.didPay === true && styles.toggleTextSelected,
                       ]}
                     >
                       Yes
@@ -267,33 +287,237 @@ export default function RecoveryFormModal({
                   <TouchableOpacity
                     style={[
                       styles.toggleBtn,
-                      draft.addressNotFound === false && styles.toggleBtnSelected,
+                      draft.didPay === false && styles.toggleBtnSelected,
                     ]}
-                    onPress={() => updateField('addressNotFound', false)}
+                    onPress={() => handleSelectDidPay(false)}
+                    disabled={isBusy}
                     activeOpacity={0.8}
                   >
                     <Text
                       style={[
                         styles.toggleText,
-                        draft.addressNotFound === false && styles.toggleTextSelected,
+                        draft.didPay === false && styles.toggleTextSelected,
                       ]}
                     >
                       No
                     </Text>
                   </TouchableOpacity>
                 </View>
-                {errors.addressNotFound ? (
-                  <Text style={styles.errorText}>{errors.addressNotFound}</Text>
+                {errors.didPay ? (
+                  <Text style={styles.errorText}>{errors.didPay}</Text>
                 ) : null}
               </View>
 
+              {/* YES branch */}
+              {draft.didPay === true ? (
+                <>
+                  <View style={styles.fieldGroup}>
+                    <Text style={styles.label}>How much did the customer pay? *</Text>
+                    <View style={styles.toggleRow}>
+                      <TouchableOpacity
+                        style={[
+                          styles.toggleBtn,
+                          draft.paymentType === 'FULL' && styles.toggleBtnSelected,
+                        ]}
+                        onPress={() => handleSelectPaymentType('FULL')}
+                        disabled={isBusy}
+                        activeOpacity={0.8}
+                      >
+                        <Text
+                          style={[
+                            styles.toggleText,
+                            draft.paymentType === 'FULL' && styles.toggleTextSelected,
+                          ]}
+                        >
+                          Full Amount
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={[
+                          styles.toggleBtn,
+                          draft.paymentType === 'PARTIAL' && styles.toggleBtnSelected,
+                        ]}
+                        onPress={() => handleSelectPaymentType('PARTIAL')}
+                        disabled={isBusy}
+                        activeOpacity={0.8}
+                      >
+                        <Text
+                          style={[
+                            styles.toggleText,
+                            draft.paymentType === 'PARTIAL' && styles.toggleTextSelected,
+                          ]}
+                        >
+                          Partial Amount
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                    {errors.paymentType ? (
+                      <Text style={styles.errorText}>{errors.paymentType}</Text>
+                    ) : null}
+                  </View>
+
+                  {draft.paymentType === 'FULL' || draft.paymentType === 'PARTIAL' ? (
+                    <View style={styles.fieldGroup}>
+                      <Text style={styles.label}>Amount paid (Rs) *</Text>
+                      <TextInput
+                        ref={amountPaidInputRef}
+                        style={[styles.input, errors.amountPaid && styles.inputError]}
+                        value={draft.amountPaid}
+                        onChangeText={(t) => updateField('amountPaid', t)}
+                        onFocus={() => handleInputFocus(amountPaidInputRef)}
+                        onBlur={() => handleInputBlur(amountPaidInputRef)}
+                        placeholder="e.g. 500"
+                        placeholderTextColor="#94A3B8"
+                        keyboardType="decimal-pad"
+                        editable={!isBusy}
+                      />
+                      {errors.amountPaid ? (
+                        <Text style={styles.errorText}>{errors.amountPaid}</Text>
+                      ) : null}
+                    </View>
+                  ) : null}
+
+                  {draft.paymentType === 'PARTIAL' ? (
+                    <>
+                      <View style={styles.fieldGroup}>
+                        <Text style={styles.label}>Promised payment date *</Text>
+                        <TouchableOpacity
+                          style={[styles.dateField, errors.promisedPaymentDate && styles.inputError]}
+                          onPress={() => setActiveCalendar('promisedPaymentDate')}
+                          disabled={isBusy}
+                          activeOpacity={0.75}
+                        >
+                          <Ionicons
+                            name="calendar-outline"
+                            size={18}
+                            color={formattedPromisedDate ? '#2563EB' : '#64748B'}
+                            style={{ marginRight: 8 }}
+                          />
+                          <Text style={formattedPromisedDate ? styles.dateValueText : styles.datePlaceholder}>
+                            {formattedPromisedDate || 'Tap to pick date'}
+                          </Text>
+                          <Ionicons name="chevron-down" size={16} color="#94A3B8" />
+                        </TouchableOpacity>
+                        {errors.promisedPaymentDate ? (
+                          <Text style={styles.errorText}>{errors.promisedPaymentDate}</Text>
+                        ) : null}
+                      </View>
+
+                      <View style={styles.fieldGroup}>
+                        <Text style={styles.label}>Promised amount (Rs) *</Text>
+                        <TextInput
+                          ref={promisedAmountInputRef}
+                          style={[styles.input, errors.promisedAmount && styles.inputError]}
+                          value={draft.promisedAmount}
+                          onChangeText={(t) => updateField('promisedAmount', t)}
+                          onFocus={() => handleInputFocus(promisedAmountInputRef)}
+                          onBlur={() => handleInputBlur(promisedAmountInputRef)}
+                          placeholder="e.g. 2000"
+                          placeholderTextColor="#94A3B8"
+                          keyboardType="decimal-pad"
+                          editable={!isBusy}
+                        />
+                        {errors.promisedAmount ? (
+                          <Text style={styles.errorText}>{errors.promisedAmount}</Text>
+                        ) : null}
+                      </View>
+                    </>
+                  ) : null}
+                </>
+              ) : null}
+
+              {/* NO branch */}
+              {draft.didPay === false ? (
+                <>
+                  <View style={styles.fieldGroup}>
+                    <Text style={styles.label}>Did the customer mention any follow-up date? *</Text>
+                    <View style={styles.toggleRow}>
+                      <TouchableOpacity
+                        style={[
+                          styles.toggleBtn,
+                          draft.followUpMentioned === true && styles.toggleBtnSelected,
+                        ]}
+                        onPress={() => handleSelectFollowUpMentioned(true)}
+                        disabled={isBusy}
+                        activeOpacity={0.8}
+                      >
+                        <Text
+                          style={[
+                            styles.toggleText,
+                            draft.followUpMentioned === true && styles.toggleTextSelected,
+                          ]}
+                        >
+                          Yes
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={[
+                          styles.toggleBtn,
+                          draft.followUpMentioned === false && styles.toggleBtnSelected,
+                        ]}
+                        onPress={() => handleSelectFollowUpMentioned(false)}
+                        disabled={isBusy}
+                        activeOpacity={0.8}
+                      >
+                        <Text
+                          style={[
+                            styles.toggleText,
+                            draft.followUpMentioned === false && styles.toggleTextSelected,
+                          ]}
+                        >
+                          No
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                    {errors.followUpMentioned ? (
+                      <Text style={styles.errorText}>{errors.followUpMentioned}</Text>
+                    ) : null}
+                  </View>
+
+                  {draft.followUpMentioned === true ? (
+                    <View style={styles.fieldGroup}>
+                      <Text style={styles.label}>Follow-up date *</Text>
+                      <TouchableOpacity
+                        style={[styles.dateField, errors.followUpDate && styles.inputError]}
+                        onPress={() => setActiveCalendar('followUpDate')}
+                        disabled={isBusy}
+                        activeOpacity={0.75}
+                      >
+                        <Ionicons
+                          name="calendar-outline"
+                          size={18}
+                          color={formattedFollowUpDate ? '#2563EB' : '#64748B'}
+                          style={{ marginRight: 8 }}
+                        />
+                        <Text style={formattedFollowUpDate ? styles.dateValueText : styles.datePlaceholder}>
+                          {formattedFollowUpDate || 'Tap to pick date'}
+                        </Text>
+                        <Ionicons name="chevron-down" size={16} color="#94A3B8" />
+                      </TouchableOpacity>
+                      {errors.followUpDate ? (
+                        <Text style={styles.errorText}>{errors.followUpDate}</Text>
+                      ) : null}
+                    </View>
+                  ) : null}
+                </>
+              ) : null}
+
               <TouchableOpacity
-                style={styles.submitBtn}
+                style={[styles.submitBtn, isBusy && { opacity: 0.6 }]}
                 onPress={handleSubmit}
+                disabled={isBusy}
                 activeOpacity={0.85}
               >
-                <Ionicons name="checkmark-circle-outline" size={20} color="#FFFFFF" style={{ marginRight: 8 }} />
-                <Text style={styles.submitBtnText}>Submit form</Text>
+                {isBusy ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <>
+                    <Ionicons name="checkmark-circle-outline" size={20} color="#FFFFFF" style={{ marginRight: 8 }} />
+                    <Text style={styles.submitBtnText}>Submit form</Text>
+                  </>
+                )}
               </TouchableOpacity>
             </ScrollView>
           </View>
@@ -301,13 +525,17 @@ export default function RecoveryFormModal({
 
         {/* Calendar overlay rendered inside the same Modal to avoid nested-Modal issues */}
         <DateCalendar
-          visible={calendarOpen}
-          selectedDate={draft.nextVisitDate}
+          visible={Boolean(activeCalendar)}
+          selectedDate={calendarSelectedDate}
           onSelect={(dateKey) => {
-            updateField('nextVisitDate', dateKey);
-            setCalendarOpen(false);
+            if (activeCalendar === 'promisedPaymentDate') {
+              updateField('promisedPaymentDate', dateKey);
+            } else if (activeCalendar === 'followUpDate') {
+              updateField('followUpDate', dateKey);
+            }
+            setActiveCalendar(null);
           }}
-          onClose={() => setCalendarOpen(false)}
+          onClose={() => setActiveCalendar(null)}
         />
       </View>
     </Modal>

@@ -8,6 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { apiGet } from '../api';
 import { cacheHistory, getCachedHistory, getPendingSessions } from '../utils/offlineStore';
 import { summarize, BADGE_COLORS } from '../utils/nlpSummarizer';
+import { buildRecoveryFormDisplayRows, isNewRecoveryForm } from '../utils/recoveryForm';
 
 const fmtDate = (d) => {
   if (!d) return '-';
@@ -92,6 +93,18 @@ function SessionCard({ session }) {
           <InfoRow icon="car-outline" label="Vehicle" value={session.vehicleNumber} />
         ) : null}
       </View>
+
+      {session.recoveryForm && isNewRecoveryForm(session.recoveryForm) ? (
+        <View style={styles.recoveryFormBlock}>
+          <Text style={styles.recoveryFormTitle}>Recovery form</Text>
+          {buildRecoveryFormDisplayRows(session, { includeRemarks: true }).map((row) => (
+            <View key={row.key} style={styles.recoveryFormRow}>
+              <Text style={styles.recoveryFormLabel}>{row.label}</Text>
+              <Text style={styles.recoveryFormValue}>{row.value}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -243,4 +256,15 @@ const styles = StyleSheet.create({
   infoRow: { flexDirection: 'row', alignItems: 'center' },
   infoLabel: { fontSize: 13, color: '#64748B', fontWeight: '500' },
   infoValue: { fontSize: 13, color: '#0F172A', fontWeight: '600', flex: 1 },
+  recoveryFormBlock: {
+    marginTop: 12, padding: 12, borderRadius: 10,
+    backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0',
+  },
+  recoveryFormTitle: { fontSize: 13, fontWeight: '700', color: '#0F172A', marginBottom: 8 },
+  recoveryFormRow: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start',
+    marginBottom: 4, gap: 10,
+  },
+  recoveryFormLabel: { fontSize: 12, fontWeight: '500', color: '#64748B', flex: 1 },
+  recoveryFormValue: { fontSize: 12, fontWeight: '700', color: '#0F172A', flex: 1, textAlign: 'right' },
 });

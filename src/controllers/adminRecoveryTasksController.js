@@ -125,6 +125,12 @@ function pickRecoveryFormFields(rf) {
   if (rf.nextVisitDate !== undefined) out.nextVisitDate = rf.nextVisitDate;
   if (rf.promisedAmount !== undefined) out.promisedAmount = rf.promisedAmount;
   if (rf.addressNotFound !== undefined) out.addressNotFound = rf.addressNotFound;
+  if (rf.paymentStatus !== undefined) out.paymentStatus = rf.paymentStatus;
+  if (rf.amountPaid !== undefined) out.amountPaid = rf.amountPaid;
+  if (rf.promisedPaymentDate !== undefined) out.promisedPaymentDate = rf.promisedPaymentDate;
+  if (rf.followUpMentioned !== undefined) out.followUpMentioned = rf.followUpMentioned;
+  if (rf.followUpDate !== undefined) out.followUpDate = rf.followUpDate;
+  if (rf.customerConversationRemarks !== undefined) out.customerConversationRemarks = rf.customerConversationRemarks;
   if (rf.submittedAt !== undefined) out.submittedAt = rf.submittedAt;
   if (rf.timesAssigned !== undefined) out.timesAssigned = rf.timesAssigned;
   if (rf.timesMet !== undefined) out.timesMet = rf.timesMet;
