@@ -14,6 +14,8 @@ router.get('/recovery-tasks/:id/form-link', adminProtect, adminRecoveryTasksCont
 router.get('/recovery-tasks/:id/form-pdf', adminProtect, adminRecoveryTasksController.downloadRecoveryTaskFormPdf);
 router.get('/recovery-tasks/:id', adminProtect, adminRecoveryTasksController.getRecoveryTaskById);
 
+router.get('/assign-tasks/customers', adminProtect, adminAssignTasksController.listAssignCustomers);
+router.get('/assign-tasks/history', adminProtect, adminAssignTasksController.listAllAssignHistory);
 router.get('/assign-tasks/:loanId/summary', adminProtect, adminAssignTasksController.getAssignSummary);
 router.get('/assign-tasks/:loanId/available-agents', adminProtect, adminAssignTasksController.getAvailableAgents);
 router.post('/assign-tasks/:loanId/assign', adminProtect, adminAssignTasksController.assignTask);

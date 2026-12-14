@@ -477,4 +477,53 @@ describe('Admin Assign Tasks API', { timeout: 30000 }, () => {
 
     assert.deepEqual([rA.status, rB.status], [201, 201]);
   });
+
+  it('GET /assign-tasks/customers returns all branch customers with location and isolates branches', async () => {
+    const res1 = await request(app)
+      .get('/api/v1/admin/assign-tasks/customers')
+      .set('Authorization', `Bearer ${branch1AdminToken}`);
+
+    assert.equal(res1.status, 200);
+    assert.equal(res1.body.success, true);
+    assert.equal(res1.body.branch, 'Branch 1');
+    assert.ok(Array.isArray(res1.body.customers));
+    assert.equal(res1.body.count, res1.body.customers.length);
+
+    const b1Ids = new Set(res1.body.customers.map((c) => c._id));
+    assert.equal(b1Ids.has(b1Loan1._id.toString()), true);
+    assert.equal(b1Ids.has(b2Loan1._id.toString()), false, 'Must not include Branch 2 customers');
+    for (const c of res1.body.customers) {
+      assert.ok('location' in c);
+      assert.ok('memberId' in c);
+      assert.ok('name' in c);
+    }
+
+    const staffRes = await request(app)
+      .get('/api/v1/admin/assign-tasks/customers')
+      .set('Authorization', `Bearer ${staffToken}`);
+    assert.equal(staffRes.status, 403);
+  });
+
+  it('GET /assign-tasks/history returns branch assignment history with customer details', async () => {
+    const res1 = await request(app)
+      .get('/api/v1/admin/assign-tasks/history')
+      .set('Authorization', `Bearer ${branch1AdminToken}`);
+
+    assert.equal(res1.status, 200);
+    assert.equal(res1.body.success, true);
+    assert.equal(res1.body.branch, 'Branch 1');
+    assert.ok(Array.isArray(res1.body.assignments));
+
+    const b1Loan1Entries = res1.body.assignments.filter(
+      (a) => String(a.loanRef) === b1Loan1._id.toString()
+    );
+    assert.ok(b1Loan1Entries.length >= 1, 'Expected Branch 1 loan 1 in history');
+    assert.equal(b1Loan1Entries[0].memberId, b1Loan1.memberId);
+    assert.equal(b1Loan1Entries[0].customerName, b1Loan1.name);
+
+    const b2Leak = res1.body.assignments.some(
+      (a) => String(a.loanRef) === b2Loan1._id.toString()
+    );
+    assert.equal(b2Leak, false, 'Must not include Branch 2 assignments');
+  });
 });
