@@ -55,7 +55,7 @@ exports.listAssignCustomers = async (req, res) => {
  */
 exports.listAllAssignHistory = async (req, res) => {
   try {
-    const { AdminCustomerLoan, AdminTaskAssignment } = req.models || {};
+    const { AdminCustomerLoan, AdminTaskAssignment, RecoverySession, Staff } = req.models || {};
     if (!AdminCustomerLoan || !AdminTaskAssignment) {
       return res.status(503).json({
         success: false,
@@ -63,26 +63,151 @@ exports.listAllAssignHistory = async (req, res) => {
       });
     }
 
-    const records = await AdminTaskAssignment.find({})
-      .sort({ createdAt: -1, _id: -1 })
-      .lean();
-
-    const loanIds = Array.from(
-      new Set(records.map((r) => (r.loanRef ? String(r.loanRef) : '')).filter(Boolean))
-    );
+    const [records, allLoans] = await Promise.all([
+      AdminTaskAssignment.find({}).sort({ createdAt: -1, _id: -1 }).lean(),
+      AdminCustomerLoan.find({}).select('_id name memberId location').sort({ memberId: 1 }).lean(),
+    ]);
 
     const loanMap = new Map();
-    if (loanIds.length > 0) {
-      const loans = await AdminCustomerLoan.find({ _id: { $in: loanIds } })
-        .select('_id name memberId location')
+    for (const loan of allLoans) {
+      loanMap.set(String(loan._id), loan);
+    }
+
+    const staffIds = Array.from(
+      new Set(records.map((r) => (r.staffId ? String(r.staffId) : '')).filter(Boolean))
+    );
+    const staffMap = new Map();
+    if (Staff && staffIds.length > 0) {
+      const staffDocs = await Staff.find({ _id: { $in: staffIds } })
+        .select('_id name employeeId')
         .lean();
-      for (const loan of loans) {
-        loanMap.set(String(loan._id), loan);
+      for (const s of staffDocs) {
+        staffMap.set(String(s._id), s);
       }
     }
 
+    const assignmentIds = records.map((r) => r._id).filter(Boolean);
+    const loanIds = allLoans.map((l) => l._id).filter(Boolean);
+    const completedSessionByAssignmentId = new Map();
+    const activeSessionByAssignmentId = new Map();
+    const loansWithRecoveryAttempt = new Set();
+
+    if (RecoverySession && (assignmentIds.length > 0 || loanIds.length > 0)) {
+      const orConditions = [];
+      if (assignmentIds.length > 0) {
+        orConditions.push({ adminAssignmentId: { $in: assignmentIds } });
+      }
+      if (loanIds.length > 0) {
+        orConditions.push({ adminLoanRef: { $in: loanIds } });
+      }
+      const sessions = await RecoverySession.find({ $or: orConditions })
+        .sort({ endTime: -1, updatedAt: -1, createdAt: -1 })
+        .select('adminAssignmentId adminLoanRef status customerMet recoveryForm nextFollowUpDate endTime updatedAt createdAt')
+        .lean();
+
+      for (const sess of sessions) {
+        if (sess.adminLoanRef && sess.status !== 'CANCELLED') {
+          loansWithRecoveryAttempt.add(String(sess.adminLoanRef));
+        }
+        const key = sess.adminAssignmentId ? String(sess.adminAssignmentId) : '';
+        if (!key) continue;
+        if (sess.status === 'COMPLETED' && !completedSessionByAssignmentId.has(key)) {
+          completedSessionByAssignmentId.set(key, sess);
+        } else if (sess.status === 'ACTIVE' && !activeSessionByAssignmentId.has(key)) {
+          activeSessionByAssignmentId.set(key, sess);
+        }
+      }
+    }
+
+    const assignedLoanIds = new Set();
+
     const assignments = records.map((r) => {
       const loan = r.loanRef ? loanMap.get(String(r.loanRef)) : null;
+      if (r.loanRef) {
+        assignedLoanIds.add(String(r.loanRef));
+      }
+      const staffDoc = r.staffId ? staffMap.get(String(r.staffId)) : null;
+      const staffName = r.staffName || (staffDoc && staffDoc.name) || '';
+      const employeeId = r.employeeId || (staffDoc && staffDoc.employeeId) || '';
+
+      const completedSess = completedSessionByAssignmentId.get(String(r._id)) || null;
+      const activeSess = activeSessionByAssignmentId.get(String(r._id)) || null;
+
+      let category = 'not_yet_recovered';
+      let completedAt = null;
+      let outcome = null;
+      let paymentStatus = null;
+      let amountPaid = null;
+      let promisedAmount = null;
+      let followUpDate = null;
+
+      if (r.status === 'Completed' || completedSess) {
+        const rf =
+          completedSess &&
+          completedSess.recoveryForm &&
+          typeof completedSess.recoveryForm === 'object'
+            ? completedSess.recoveryForm
+            : null;
+        if (completedSess) {
+          if (completedSess.customerMet === true) outcome = 'Met';
+          else if (completedSess.customerMet === false) outcome = 'Not Met';
+        }
+        paymentStatus = (rf && rf.paymentStatus) || null;
+        completedAt =
+          r.completedAt ||
+          (completedSess && (completedSess.endTime || (rf && rf.submittedAt) || completedSess.updatedAt)) ||
+          r.updatedAt ||
+          null;
+
+        if (outcome === 'Met' && paymentStatus === 'FULLY_PAID') {
+          category = 'completed';
+          if (rf.amountPaid !== undefined && rf.amountPaid !== null) {
+            amountPaid = rf.amountPaid;
+          } else if (rf.amountCollected !== undefined && rf.amountCollected !== null) {
+            amountPaid = rf.amountCollected;
+          }
+        } else {
+          category = 'follow_up';
+          if (paymentStatus === 'PARTIALLY_PAID' && rf) {
+            if (rf.amountPaid !== undefined && rf.amountPaid !== null) {
+              amountPaid = rf.amountPaid;
+            } else if (rf.amountCollected !== undefined && rf.amountCollected !== null) {
+              amountPaid = rf.amountCollected;
+            }
+            if (rf.promisedAmount !== undefined && rf.promisedAmount !== null) {
+              promisedAmount = rf.promisedAmount;
+            }
+            const rawCustDate = rf.promisedPaymentDate || '';
+            if (typeof rawCustDate === 'string' && rawCustDate.trim()) {
+              followUpDate = rawCustDate.trim();
+            }
+          } else if (paymentStatus === 'NOT_PAID' && rf) {
+            amountPaid = 0;
+            if (rf.followUpMentioned === true) {
+              const rawCustDate = rf.followUpDate || '';
+              if (typeof rawCustDate === 'string' && rawCustDate.trim()) {
+                followUpDate = rawCustDate.trim();
+              }
+            }
+          } else if (outcome === 'Not Met' && completedSess) {
+            const rawFollowUp = completedSess.nextFollowUpDate;
+            if (typeof rawFollowUp === 'string' && rawFollowUp.trim()) {
+              followUpDate = rawFollowUp.trim();
+            }
+          }
+        }
+      } else if (r.status === 'In Progress' || activeSess) {
+        category = 'ongoing';
+      } else if (Array.isArray(r.metSessionIds) && r.metSessionIds.length > 0) {
+        category = 'follow_up';
+      } else {
+        category = 'not_yet_recovered';
+      }
+
+      if (category !== 'not_yet_recovered' && r.loanRef) {
+        loansWithRecoveryAttempt.add(String(r.loanRef));
+      }
+
       return {
         _id: r._id,
         loanRef: r.loanRef,
@@ -90,20 +215,55 @@ exports.listAllAssignHistory = async (req, res) => {
         memberId: r.memberId || (loan && loan.memberId) || '',
         location: (loan && loan.location) || '',
         staffId: r.staffId,
-        staffName: r.staffName || '',
-        employeeId: r.employeeId || '',
-        staffPhone: r.staffPhone || '',
+        staffName,
+        employeeId,
         weekNumber: r.weekNumber || null,
         assignedAt: r.createdAt,
+        completedAt,
         assignedByName: r.assignedByName || '',
         status: r.status || 'Assigned',
+        category,
+        outcome,
+        paymentStatus,
+        amountPaid,
+        promisedAmount,
+        followUpDate,
       };
     });
+
+    const unassignedCustomers = allLoans
+      .filter(
+        (loan) =>
+          !assignedLoanIds.has(String(loan._id)) &&
+          !loansWithRecoveryAttempt.has(String(loan._id))
+      )
+      .map((loan) => ({
+        _id: `unassigned-${loan._id}`,
+        loanRef: loan._id,
+        customerName: loan.name || '',
+        memberId: loan.memberId || '',
+        location: loan.location || '',
+        staffId: null,
+        staffName: '',
+        employeeId: '',
+        weekNumber: null,
+        assignedAt: null,
+        completedAt: null,
+        assignedByName: '',
+        status: 'Not Yet Recovered',
+        category: 'not_yet_recovered',
+        outcome: null,
+        paymentStatus: null,
+        amountPaid: null,
+        promisedAmount: null,
+        followUpDate: null,
+      }));
 
     return res.status(200).json({
       success: true,
       branch: req.branch,
       assignments,
+      unassignedCustomers,
     });
   } catch (err) {
     console.error('[adminAssignTasks] listAllAssignHistory error:', err.message);

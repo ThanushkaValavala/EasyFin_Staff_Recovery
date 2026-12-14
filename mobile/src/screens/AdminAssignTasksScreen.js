@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as SecureStore from 'expo-secure-store';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { adminApiGet } from '../api';
+import AssignmentHistoryView from '../components/AssignmentHistoryView';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -39,6 +40,7 @@ export default function AdminAssignTasksScreen({ navigation }) {
   const [customersError, setCustomersError] = useState('');
 
   const [history, setHistory] = useState([]);
+  const [unassignedCustomers, setUnassignedCustomers] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [historyError, setHistoryError] = useState('');
 
@@ -76,6 +78,7 @@ export default function AdminAssignTasksScreen({ navigation }) {
     try {
       const res = await adminApiGet('/admin/assign-tasks/history');
       setHistory(Array.isArray(res?.assignments) ? res.assignments : []);
+      setUnassignedCustomers(Array.isArray(res?.unassignedCustomers) ? res.unassignedCustomers : []);
     } catch (e) {
       if (e.status === 401 || e.status === 403) {
         await handleAuthError();
@@ -342,12 +345,21 @@ export default function AdminAssignTasksScreen({ navigation }) {
         ) : null}
       </View>
 
-      {isLoading ? (
+      {activeTab === 'history' ? (
+        <AssignmentHistoryView
+          assignments={history}
+          unassignedCustomers={unassignedCustomers}
+          searchQuery={searchQuery}
+          loading={loadingHistory}
+          error={historyError}
+          refreshing={refreshing}
+          onRefresh={handleRefresh}
+          onRetry={handleRetry}
+        />
+      ) : isLoading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color="#2563EB" />
-          <Text style={styles.loadingText}>
-            {activeTab === 'assign' ? 'Loading customers...' : 'Loading assignment history...'}
-          </Text>
+          <Text style={styles.loadingText}>Loading customers...</Text>
         </View>
       ) : activeError ? (
         <View style={styles.center}>
@@ -361,7 +373,7 @@ export default function AdminAssignTasksScreen({ navigation }) {
         <FlatList
           data={activeData}
           keyExtractor={(item) => String(item._id)}
-          renderItem={activeTab === 'assign' ? renderCustomerItem : renderHistoryItem}
+          renderItem={renderCustomerItem}
           contentContainerStyle={[
             styles.listContent,
             activeData.length === 0 && styles.emptyListContent,
@@ -375,19 +387,9 @@ export default function AdminAssignTasksScreen({ navigation }) {
           }
           ListEmptyComponent={
             <View style={styles.emptyBox}>
-              <Ionicons
-                name={activeTab === 'assign' ? 'folder-open-outline' : 'time-outline'}
-                size={44}
-                color="#94A3B8"
-              />
+              <Ionicons name="folder-open-outline" size={44} color="#94A3B8" />
               <Text style={styles.emptyText}>
-                {activeTab === 'assign'
-                  ? searchQuery.trim()
-                    ? 'No matching customers found'
-                    : 'No customers found'
-                  : searchQuery.trim()
-                    ? 'No matching assignment history found'
-                    : 'No assignments yet'}
+                {searchQuery.trim() ? 'No matching customers found' : 'No customers found'}
               </Text>
             </View>
           }
