@@ -44,6 +44,15 @@ function formatBoolValue(val) {
   return '-';
 }
 
+function SectionHeader({ icon, title }) {
+  return (
+    <View style={styles.sectionHeader}>
+      <Ionicons name={icon} size={15} color="#16A34A" />
+      <Text style={styles.sectionTitle}>{title}</Text>
+    </View>
+  );
+}
+
 function DetailRow({ label, value, isLast = false }) {
   return (
     <View style={[styles.row, !isLast && styles.rowBorder]}>
@@ -147,7 +156,7 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
 
   return (
     <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
         <TouchableOpacity
           style={styles.backBtn}
           onPress={() => navigation.goBack()}
@@ -176,125 +185,135 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
       ) : (
         <ScrollView contentContainerStyle={styles.scrollContent}>
           <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Customer</Text>
-            <DetailRow label="Customer Name" value={customerName || '-'} />
-            <DetailRow label="Loan ID" value={memberId || '-'} isLast />
+            <SectionHeader icon="person-outline" title="Customer" />
+            <View style={styles.cardBody}>
+              <DetailRow label="Customer Name" value={customerName || '-'} />
+              <DetailRow label="Loan ID" value={memberId || '-'} isLast />
+            </View>
           </View>
 
           <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Status Summary</Text>
-            <DetailRow
-              label="Assignment Status"
-              value={`Assignment Status: ${assignmentStatus}`}
-            />
-            {isAssigned ? (
+            <SectionHeader icon="trending-up-outline" title="Status Summary" />
+            <View style={styles.cardBody}>
               <DetailRow
-                label="Assigned Agent"
-                value={`Assigned Agent: ${agentName} (${agentEmpId})`}
+                label="Assignment Status"
+                value={`Assignment Status: ${assignmentStatus}`}
               />
-            ) : null}
-            <DetailRow
-              label="Recovery Status"
-              value={`Recovery Status: ${recoveryStatus}`}
-              isLast
-            />
+              {isAssigned ? (
+                <DetailRow
+                  label="Assigned Agent"
+                  value={`Assigned Agent: ${agentName} (${agentEmpId})`}
+                />
+              ) : null}
+              <DetailRow
+                label="Recovery Status"
+                value={`Recovery Status: ${recoveryStatus}`}
+                isLast
+              />
+            </View>
           </View>
 
           <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Recovery Remarks</Text>
-            <Text style={styles.remarksBody}>{remarksText}</Text>
+            <SectionHeader icon="chatbox-ellipses-outline" title="Recovery Remarks" />
+            <View style={styles.cardBody}>
+              <Text style={styles.remarksBody}>{remarksText}</Text>
+            </View>
           </View>
 
           {outcome ? (
             <View style={styles.card}>
-              <Text style={styles.sectionTitle}>Customer Outcome</Text>
-              <DetailRow
-                label="Customer Outcome"
-                value={
-                  outcome === 'Met'
-                    ? 'Customer Met'
-                    : outcome === 'Not Met'
-                    ? 'Customer Not Met'
-                    : outcome
-                }
-                isLast={outcome !== 'Not Met'}
-              />
-              {outcome === 'Not Met' ? (
+              <SectionHeader icon="checkmark-circle-outline" title="Customer Outcome" />
+              <View style={styles.cardBody}>
                 <DetailRow
-                  label="Follow-up Date"
-                  value={formatDateValue(nextFollowUpDate)}
-                  isLast
+                  label="Customer Outcome"
+                  value={
+                    outcome === 'Met'
+                      ? 'Customer Met'
+                      : outcome === 'Not Met'
+                      ? 'Customer Not Met'
+                      : outcome
+                  }
+                  isLast={outcome !== 'Not Met'}
                 />
-              ) : null}
+                {outcome === 'Not Met' ? (
+                  <DetailRow
+                    label="Follow-up Date"
+                    value={formatDateValue(nextFollowUpDate)}
+                    isLast
+                  />
+                ) : null}
+              </View>
             </View>
           ) : null}
 
           {outcome === 'Met' && recoveryForm ? (
             <View style={styles.card}>
-              <Text style={styles.sectionTitle}>Recovery Form</Text>
-              {recoveryForm.timesAssigned != null ? (
+              <SectionHeader icon="document-attach-outline" title="Recovery Form" />
+              <View style={styles.cardBody}>
+                {recoveryForm.timesAssigned != null ? (
+                  <DetailRow
+                    label="Times assigned"
+                    value={String(recoveryForm.timesAssigned)}
+                  />
+                ) : null}
+                {recoveryForm.timesMet != null ? (
+                  <DetailRow
+                    label="Times met"
+                    value={String(recoveryForm.timesMet)}
+                  />
+                ) : null}
                 <DetailRow
-                  label="Times assigned"
-                  value={String(recoveryForm.timesAssigned)}
+                  label="Amount collected"
+                  value={formatAmountValue(recoveryForm.amountCollected)}
                 />
-              ) : null}
-              {recoveryForm.timesMet != null ? (
                 <DetailRow
-                  label="Times met"
-                  value={String(recoveryForm.timesMet)}
+                  label="Next date of visit"
+                  value={formatDateValue(recoveryForm.nextVisitDate)}
                 />
-              ) : null}
-              <DetailRow
-                label="Amount collected"
-                value={formatAmountValue(recoveryForm.amountCollected)}
-              />
-              <DetailRow
-                label="Next date of visit"
-                value={formatDateValue(recoveryForm.nextVisitDate)}
-              />
-              <DetailRow
-                label="Amount promised"
-                value={formatAmountValue(recoveryForm.promisedAmount)}
-              />
-              <DetailRow
-                label="Address not found"
-                value={formatBoolValue(recoveryForm.addressNotFound)}
-              />
-              <DetailRow
-                label="Submitted on"
-                value={formatDateValue(recoveryForm.submittedAt)}
-                isLast
-              />
+                <DetailRow
+                  label="Amount promised"
+                  value={formatAmountValue(recoveryForm.promisedAmount)}
+                />
+                <DetailRow
+                  label="Address not found"
+                  value={formatBoolValue(recoveryForm.addressNotFound)}
+                />
+                <DetailRow
+                  label="Submitted on"
+                  value={formatDateValue(recoveryForm.submittedAt)}
+                  isLast
+                />
 
-              {formAvailable ? (
-                <View style={styles.downloadWrap}>
-                  <TouchableOpacity
-                    style={[styles.downloadBtn, formDownloading && styles.downloadBtnDisabled]}
-                    onPress={handleDownloadForm}
-                    disabled={formDownloading}
-                    activeOpacity={0.8}
-                  >
-                    {formDownloading ? (
-                      <>
-                        <ActivityIndicator size="small" color="#FFFFFF" style={{ marginRight: 8 }} />
-                        <Text style={styles.downloadBtnText}>Downloading...</Text>
-                      </>
-                    ) : (
-                      <>
-                        <Ionicons name="download-outline" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
-                        <Text style={styles.downloadBtnText}>Download Form</Text>
-                      </>
-                    )}
-                  </TouchableOpacity>
-                  {formDownloadStatus === 'success' ? (
-                    <Text style={styles.downloadSuccessText}>
-                      Download started. Check your notifications or Downloads.
-                    </Text>
-                  ) : formDownloadStatus === 'error' || formDownloadError ? (
-                    <Text style={styles.downloadErrorText}>{formDownloadError}</Text>
-                  ) : null}
-                </View>
-              ) : null}
+                {formAvailable ? (
+                  <View style={styles.downloadWrap}>
+                    <TouchableOpacity
+                      style={[styles.downloadBtn, formDownloading && styles.downloadBtnDisabled]}
+                      onPress={handleDownloadForm}
+                      disabled={formDownloading}
+                      activeOpacity={0.8}
+                    >
+                      {formDownloading ? (
+                        <>
+                          <ActivityIndicator size="small" color="#FFFFFF" style={{ marginRight: 8 }} />
+                          <Text style={styles.downloadBtnText}>Downloading...</Text>
+                        </>
+                      ) : (
+                        <>
+                          <Ionicons name="download-outline" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+                          <Text style={styles.downloadBtnText}>Download Form</Text>
+                        </>
+                      )}
+                    </TouchableOpacity>
+                    {formDownloadStatus === 'success' ? (
+                      <Text style={styles.downloadSuccessText}>
+                        Download started. Check your notifications or Downloads.
+                      </Text>
+                    ) : formDownloadStatus === 'error' || formDownloadError ? (
+                      <Text style={styles.downloadErrorText}>{formDownloadError}</Text>
+                    ) : null}
+                  </View>
+                ) : null}
+              </View>
             </View>
           ) : null}
         </ScrollView>
@@ -312,8 +331,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
-    paddingHorizontal: 16,
-    paddingBottom: 14,
+    paddingHorizontal: 12,
+    paddingBottom: 10,
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
   },
@@ -366,67 +385,87 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   scrollContent: {
-    padding: 16,
-    paddingBottom: 40,
+    padding: 12,
+    paddingBottom: 24,
   },
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    paddingHorizontal: 18,
-    paddingTop: 16,
-    paddingBottom: 14,
-    marginBottom: 16,
+    borderRadius: 12,
+    marginBottom: 10,
     borderWidth: 1,
     borderColor: '#E2E8F0',
+    overflow: 'hidden',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 2,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.03,
+    shadowRadius: 4,
+    elevation: 1,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#F0FDF4',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
   },
   sectionTitle: {
+    flex: 1,
     fontSize: 13,
     fontWeight: '700',
-    color: '#2563EB',
+    color: '#16A34A',
     textTransform: 'uppercase',
-    letterSpacing: 0.6,
-    marginBottom: 8,
+    letterSpacing: 0.4,
+  },
+  cardBody: {
+    paddingHorizontal: 12,
+    paddingVertical: 2,
   },
   row: {
-    paddingVertical: 12,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    paddingVertical: 7,
   },
   rowBorder: {
     borderBottomWidth: 1,
     borderBottomColor: '#F1F5F9',
   },
   rowLabel: {
-    fontSize: 12,
+    flex: 1,
+    fontSize: 13,
     color: '#64748B',
-    fontWeight: '500',
-    marginBottom: 4,
+    fontWeight: '400',
+    marginRight: 10,
   },
   rowValue: {
-    fontSize: 15,
+    flex: 1,
+    fontSize: 13,
     color: '#0F172A',
     fontWeight: '600',
+    textAlign: 'right',
   },
   remarksBody: {
-    fontSize: 15,
+    fontSize: 13,
     color: '#0F172A',
-    lineHeight: 22,
-    paddingTop: 4,
+    lineHeight: 19,
+    paddingVertical: 8,
   },
   downloadWrap: {
-    marginTop: 10,
+    marginTop: 8,
+    marginBottom: 8,
   },
   downloadBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#2563EB',
-    borderRadius: 12,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
+    borderRadius: 10,
+    minHeight: 42,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
   },
   downloadBtnDisabled: {
     opacity: 0.65,

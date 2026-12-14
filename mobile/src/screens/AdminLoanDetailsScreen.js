@@ -61,7 +61,7 @@ function formatDate(value) {
 
 function DetailRow({ label, value, isLast = false, emphasize = false }) {
   return (
-    <View style={[styles.row, !isLast && styles.rowBorder]}>
+    <View style={[styles.row, !isLast && styles.rowBorder, emphasize && styles.rowEmphasize]}>
       <Text style={styles.rowLabel}>{label}</Text>
       <Text style={[styles.rowValue, emphasize && styles.rowValueEmphasize]}>{value}</Text>
     </View>
@@ -117,6 +117,7 @@ export default function AdminLoanDetailsScreen({ navigation, route }) {
     ? [
         {
           title: 'Loan Summary',
+          icon: 'document-text-outline',
           rows: [
             { label: 'Loan ID', value: formatText(task.memberId) },
             { label: 'Customer Name', value: formatText(task.name) },
@@ -128,6 +129,7 @@ export default function AdminLoanDetailsScreen({ navigation, route }) {
         },
         {
           title: 'Pending Details',
+          icon: 'wallet-outline',
           rows: [
             { label: 'Pending EMI Count', value: formatNumber(task.pendingEMICount) },
             { label: 'Pending EMI', value: formatINR(task.pendingEMI) },
@@ -138,6 +140,7 @@ export default function AdminLoanDetailsScreen({ navigation, route }) {
         },
         {
           title: 'Payment & Collection',
+          icon: 'receipt-outline',
           rows: [
             { label: 'Latest Collection Date', value: formatDate(task.latestCollectionDate) },
             { label: 'Last Payment Amount', value: formatINR(task.lastPaymentAmount) },
@@ -153,7 +156,7 @@ export default function AdminLoanDetailsScreen({ navigation, route }) {
 
   return (
     <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
         <TouchableOpacity
           style={styles.backBtn}
           onPress={() => navigation.goBack()}
@@ -183,16 +186,21 @@ export default function AdminLoanDetailsScreen({ navigation, route }) {
         <ScrollView contentContainerStyle={styles.scrollContent}>
           {sections.map((section) => (
             <View key={section.title} style={styles.card}>
-              <Text style={styles.sectionTitle}>{section.title}</Text>
-              {section.rows.map((row, idx) => (
-                <DetailRow
-                  key={row.label}
-                  label={row.label}
-                  value={row.value}
-                  emphasize={row.emphasize}
-                  isLast={idx === section.rows.length - 1}
-                />
-              ))}
+              <View style={styles.sectionHeader}>
+                <Ionicons name={section.icon} size={15} color="#2563EB" />
+                <Text style={styles.sectionTitle}>{section.title}</Text>
+              </View>
+              <View style={styles.cardBody}>
+                {section.rows.map((row, idx) => (
+                  <DetailRow
+                    key={row.label}
+                    label={row.label}
+                    value={row.value}
+                    emphasize={row.emphasize}
+                    isLast={idx === section.rows.length - 1}
+                  />
+                ))}
+              </View>
             </View>
           ))}
         </ScrollView>
@@ -210,8 +218,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
-    paddingHorizontal: 16,
-    paddingBottom: 14,
+    paddingHorizontal: 12,
+    paddingBottom: 10,
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
   },
@@ -264,57 +272,76 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   scrollContent: {
-    padding: 16,
-    paddingBottom: 36,
+    padding: 12,
+    paddingBottom: 24,
   },
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 6,
-    marginBottom: 16,
+    borderRadius: 12,
+    marginBottom: 10,
     borderWidth: 1,
     borderColor: '#E2E8F0',
+    overflow: 'hidden',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 2,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.03,
+    shadowRadius: 4,
+    elevation: 1,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
   },
   sectionTitle: {
+    flex: 1,
     fontSize: 13,
     fontWeight: '700',
     color: '#2563EB',
     textTransform: 'uppercase',
-    letterSpacing: 0.8,
-    marginBottom: 8,
+    letterSpacing: 0.4,
+  },
+  cardBody: {
+    paddingHorizontal: 12,
+    paddingVertical: 2,
   },
   row: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    paddingVertical: 12,
+    paddingVertical: 7,
   },
   rowBorder: {
     borderBottomWidth: 1,
     borderBottomColor: '#F1F5F9',
   },
+  rowEmphasize: {
+    backgroundColor: '#F8FAFC',
+    marginHorizontal: -12,
+    paddingHorizontal: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+  },
   rowLabel: {
     flex: 1,
-    fontSize: 14,
+    fontSize: 13,
     color: '#64748B',
-    marginRight: 12,
+    marginRight: 10,
   },
   rowValue: {
     flex: 1,
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
     color: '#0F172A',
     textAlign: 'right',
   },
   rowValueEmphasize: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '800',
     color: '#1E40AF',
   },
