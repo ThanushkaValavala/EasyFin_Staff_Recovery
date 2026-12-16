@@ -717,3 +717,5 @@ exports.getAssignHistory = async (req, res) => {
     });
   }
 };
+
+exports.computeWeeklyAssignmentState = computeWeeklyAssignmentState;

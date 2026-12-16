@@ -5,10 +5,12 @@ const adminAuthController = require('../controllers/adminAuthController');
 const adminRecoveryTasksController = require('../controllers/adminRecoveryTasksController');
 const adminAssignTasksController = require('../controllers/adminAssignTasksController');
 const adminReportsController = require('../controllers/adminReportsController');
+const adminFollowUpsController = require('../controllers/adminFollowUpsController');
 const { adminProtect } = require('../middleware/authMiddleware');
 
 router.post('/auth/login', adminAuthController.login);
 router.get('/me', adminProtect, adminAuthController.getMe);
+router.get('/follow-ups', adminProtect, adminFollowUpsController.getAdminFollowUps);
 router.get('/reports', adminProtect, adminReportsController.getAdminReports);
 router.get('/reports/pdf-link', adminProtect, adminReportsController.createReportPdfLink);
 router.get('/recovery-tasks', adminProtect, adminRecoveryTasksController.listRecoveryTasks);

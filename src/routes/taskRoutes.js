@@ -30,6 +30,7 @@ router.get('/locations', protect, taskController.getLocations);
 router.get('/active', protect, taskController.getActiveTask);
 router.get('/completed/:taskId', protect, taskController.getCompletedTaskDetail);
 
+router.get('/follow-ups', rejectAdminToken, protect, taskController.getStaffFollowUps);
 router.get('/admin/:assignmentId', rejectAdminToken, protect, taskController.getAdminTaskDetail);
 router.post('/admin/:assignmentId/start', protect, taskController.startAdminTaskRecovery);
 router.post('/:customerId/start', protect, taskController.startTaskRecovery);

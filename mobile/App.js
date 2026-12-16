@@ -14,8 +14,10 @@ import AdminAssignCustomerScreen from './src/screens/AdminAssignCustomerScreen';
 import AdminAssignConfirmScreen from './src/screens/AdminAssignConfirmScreen';
 import AdminAssignmentHistoryScreen from './src/screens/AdminAssignmentHistoryScreen';
 import AdminReportsScreen from './src/screens/AdminReportsScreen';
+import AdminFollowUpsScreen from './src/screens/AdminFollowUpsScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import DashboardScreen from './src/screens/DashboardScreen';
+import StaffFollowUpsScreen from './src/screens/StaffFollowUpsScreen';
 import TasksScreen from './src/screens/TasksScreen';
 import StaffAdminTaskDetailsScreen from './src/screens/StaffAdminTaskDetailsScreen';
 import StartRecoveryScreen from './src/screens/StartRecoveryScreen';
@@ -94,6 +96,11 @@ export default function App() {
             component={AdminReportsScreen}
             options={{ headerShown: false }}
           />
+          <Stack.Screen
+            name="AdminFollowUps"
+            component={AdminFollowUpsScreen}
+            options={{ headerShown: false }}
+          />
 
           {/* Mobile OTP Authentication */}
           <Stack.Screen
@@ -106,6 +113,11 @@ export default function App() {
           <Stack.Screen
             name="MainTabs"
             component={DashboardScreen}
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="FollowUps"
+            component={StaffFollowUpsScreen}
             options={{ headerShown: false }}
           />
 

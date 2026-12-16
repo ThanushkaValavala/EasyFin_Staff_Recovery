@@ -14,6 +14,7 @@ export default function DashboardScreen({ navigation }) {
   const insets = useSafeAreaInsets();
   const [staff, setStaff] = useState(null);
   const [tasksList, setTasksList] = useState([]);
+  const [followUpCounts, setFollowUpCounts] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -47,6 +48,18 @@ export default function DashboardScreen({ navigation }) {
           const fallback = await apiGet('/assignments');
           if (fallback && fallback.cases) setTasksList(fallback.cases);
         } catch (_) {}
+      }
+
+      // Fetch follow-up summary counts silently (never block or crash dashboard)
+      try {
+        const fuRes = await apiGet('/tasks/follow-ups?summaryOnly=1');
+        if (fuRes && fuRes.success && fuRes.counts) {
+          setFollowUpCounts(fuRes.counts);
+        } else {
+          setFollowUpCounts(null);
+        }
+      } catch (_) {
+        setFollowUpCounts(null);
       }
 
       // Trigger background sync of any pending offline recoveries
@@ -105,6 +118,35 @@ export default function DashboardScreen({ navigation }) {
         </View>
       ) : null}
 
+      {followUpCounts && (followUpCounts.overdue + followUpCounts.dueToday) > 0 ? (
+        <View style={styles.followUpBanner}>
+          <View style={styles.followUpBannerLeft}>
+            <View style={styles.followUpBannerIcon}>
+              <Ionicons name="notifications" size={20} color="#92400E" />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.followUpBannerTitle}>
+                {followUpCounts.overdue + followUpCounts.dueToday}{' '}
+                {followUpCounts.overdue + followUpCounts.dueToday === 1
+                  ? 'follow-up needs'
+                  : 'follow-ups need'}{' '}
+                you
+              </Text>
+              <Text style={styles.followUpBannerSub}>
+                {followUpCounts.overdue} overdue · {followUpCounts.dueToday} due today
+              </Text>
+            </View>
+          </View>
+          <TouchableOpacity
+            style={styles.followUpBannerBtn}
+            onPress={() => navigation.navigate('FollowUps')}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.followUpBannerBtnText}>View</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
       {/* ═════════════════════════════════════════════════════════════════════ */}
       {/* CARD 1: TASKS (CLICKABLE → GOES TO TASKS SCREEN)                     */}
       {/* ═════════════════════════════════════════════════════════════════════ */}
@@ -138,6 +180,41 @@ export default function DashboardScreen({ navigation }) {
             </Text>
           </View>
           <Text style={styles.openTasksLink}>View Tasks Module →</Text>
+        </View>
+      </TouchableOpacity>
+
+      {/* ═════════════════════════════════════════════════════════════════════ */}
+      {/* CARD 2: FOLLOW-UPS (IN SLOT WHERE START RECOVERY WAS REMOVED)         */}
+      {/* ═════════════════════════════════════════════════════════════════════ */}
+      <TouchableOpacity
+        style={[styles.card, styles.cardFollowUps]}
+        onPress={() => navigation.navigate('FollowUps')}
+        activeOpacity={0.88}
+      >
+        <View style={styles.cardHeader}>
+          <View style={styles.cardTitleRow}>
+            <View style={[styles.iconBg, { backgroundColor: '#ECFDF3' }]}>
+              <Ionicons name="calendar-outline" size={26} color="#15803D" />
+            </View>
+            <View style={{ marginLeft: 14, flex: 1, minWidth: 0 }}>
+              <View style={styles.followUpTitleRow}>
+                <Text style={styles.cardTitle}>Follow-ups</Text>
+                {followUpCounts && (followUpCounts.overdue + followUpCounts.dueToday) > 0 ? (
+                  <View style={styles.followUpBadge}>
+                    <Text style={styles.followUpBadgeText}>
+                      {followUpCounts.overdue + followUpCounts.dueToday}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+              <Text style={styles.cardSub}>Scheduled revisits & promised payments</Text>
+            </View>
+          </View>
+          <View style={{ flexShrink: 0 }}>
+            <View style={[styles.actionIconBg, { backgroundColor: '#ECFDF3' }]}>
+              <Ionicons name="arrow-forward" size={20} color="#15803D" />
+            </View>
+          </View>
         </View>
       </TouchableOpacity>
 
@@ -200,9 +277,83 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.05, shadowRadius: 10, elevation: 3,
   },
   cardTasks: { borderTopWidth: 4, borderTopColor: '#7C3AED' },
+  cardFollowUps: { borderTopWidth: 4, borderTopColor: '#15803D' },
   cardAssigned: { borderTopWidth: 4, borderTopColor: '#2563EB' },
   cardStart: { borderTopWidth: 4, borderTopColor: '#059669' },
   cardProfile: { borderTopWidth: 4, borderTopColor: '#7C3AED' },
+  followUpBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFF7E6',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 16,
+    gap: 10,
+  },
+  followUpBannerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    minWidth: 0,
+    gap: 10,
+  },
+  followUpBannerIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#FEF3C7',
+    justifyContent: 'center',
+    alignItems: 'center',
+    flexShrink: 0,
+  },
+  followUpBannerTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#92400E',
+  },
+  followUpBannerSub: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#92400E',
+    marginTop: 2,
+  },
+  followUpBannerBtn: {
+    backgroundColor: '#92400E',
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    minHeight: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+    flexShrink: 0,
+  },
+  followUpBannerBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  followUpTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  followUpBadge: {
+    backgroundColor: '#B91C1C',
+    borderRadius: 999,
+    minWidth: 22,
+    height: 22,
+    paddingHorizontal: 7,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  followUpBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+  },
   tasksSummaryRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',

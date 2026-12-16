@@ -11,6 +11,7 @@ import { adminApiGet } from '../api';
 export default function AdminDashboardScreen({ navigation }) {
   const insets = useSafeAreaInsets();
   const [admin, setAdmin] = useState(null);
+  const [overdueCount, setOverdueCount] = useState(0);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -33,6 +34,17 @@ export default function AdminDashboardScreen({ navigation }) {
           navigation.reset({ index: 0, routes: [{ name: 'Entry' }] });
           return;
         }
+      }
+
+      try {
+        const fuRes = await adminApiGet('/admin/follow-ups?summaryOnly=1');
+        if (fuRes && fuRes.success && fuRes.counts) {
+          setOverdueCount(Number(fuRes.counts.overdue) || 0);
+        } else {
+          setOverdueCount(0);
+        }
+      } catch (_) {
+        setOverdueCount(0);
       }
     } finally {
       setLoading(false);
@@ -127,6 +139,31 @@ export default function AdminDashboardScreen({ navigation }) {
           <View style={styles.cardBody}>
             <Text style={styles.cardTitle}>Reports</Text>
             <Text style={styles.cardSub}>View branch recovery statistics & follow-ups</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color="#64748B" />
+        </View>
+      </TouchableOpacity>
+
+      {/* Card 4: Follow-ups */}
+      <TouchableOpacity
+        style={styles.card}
+        onPress={() => navigation.navigate('AdminFollowUps')}
+        activeOpacity={0.85}
+      >
+        <View style={styles.cardHeader}>
+          <View style={[styles.iconBg, { backgroundColor: '#ECFDF3' }]}>
+            <Ionicons name="calendar-outline" size={26} color="#15803D" />
+          </View>
+          <View style={styles.cardBody}>
+            <View style={styles.followUpTitleRow}>
+              <Text style={styles.cardTitle}>Follow-ups</Text>
+              {overdueCount > 0 ? (
+                <View style={styles.overdueBadge}>
+                  <Text style={styles.overdueBadgeText}>{overdueCount}</Text>
+                </View>
+              ) : null}
+            </View>
+            <Text style={styles.cardSub}>Track overdue, today & weekly follow-ups</Text>
           </View>
           <Ionicons name="chevron-forward" size={20} color="#64748B" />
         </View>
@@ -240,5 +277,26 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     color: '#475569',
+  },
+  followUpTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  overdueBadge: {
+    backgroundColor: '#B91C1C',
+    borderRadius: 999,
+    minWidth: 22,
+    height: 22,
+    paddingHorizontal: 7,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  overdueBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
   },
 });

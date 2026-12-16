@@ -1363,3 +1363,25 @@ exports.startAdminTaskRecovery = async (req, res) => {
     return res.status(500).json({ success: false, message: 'Failed to start recovery for assignment.' });
   }
 };
+
+exports.getStaffFollowUps = async (req, res) => {
+  try {
+    const models = req.models || {};
+    if (!models.RecoverySession || !models.AdminCustomerLoan || !models.AdminTaskAssignment) {
+      return res.status(503).json({ success: false, message: 'Database models not initialized.' });
+    }
+
+    const { getStaffFollowUps: fetchStaffFollowUps } = require('../services/followUpsService');
+    const summaryOnly = String(req.query.summaryOnly || '').trim() === '1' ||
+      String(req.query.summaryOnly || '').trim().toLowerCase() === 'true';
+
+    const result = await fetchStaffFollowUps(models, req.agent._id, { summaryOnly });
+    return res.status(200).json({
+      success: true,
+      ...result,
+    });
+  } catch (error) {
+    console.error('getStaffFollowUps error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to load follow-ups.' });
+  }
+};
