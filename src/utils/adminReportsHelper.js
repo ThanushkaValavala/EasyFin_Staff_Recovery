@@ -57,6 +57,79 @@ function getIstDateParts(now = new Date()) {
   };
 }
 
+function getIstDateKey(dateInput = new Date()) {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return null;
+  const { year, month, day } = getIstDateParts(d);
+  return formatDateKey(year, month, day);
+}
+
+function dateKeyFromUtcDayMs(utcDayMs) {
+  const d = new Date(utcDayMs);
+  return formatDateKey(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+}
+
+function shiftDateKey(dateKey, deltaDays) {
+  const parsed = parseDateKey(dateKey);
+  if (!parsed) return null;
+  return dateKeyFromUtcDayMs(parsed.utcDayMs + deltaDays * DAY_MS);
+}
+
+function buildPeriodFromKeys(range, fromKey, toKey) {
+  const parsedFrom = parseDateKey(fromKey);
+  const parsedTo = parseDateKey(toKey);
+  if (!parsedFrom || !parsedTo) return null;
+  return {
+    range,
+    from: parsedFrom.dateKey,
+    to: parsedTo.dateKey,
+    startUtc: istDayStartToUtc(parsedFrom.year, parsedFrom.month, parsedFrom.day),
+    endUtc: istDayEndToUtc(parsedTo.year, parsedTo.month, parsedTo.day),
+  };
+}
+
+/**
+ * Resolve the immediately preceding period for comparison:
+ * - today -> yesterday
+ * - week -> previous Monday-Sunday
+ * - month -> previous calendar month
+ * - custom -> period of equal length ending the day before `from`
+ */
+function resolvePreviousPeriod(period) {
+  if (!period || !period.from || !period.to) return null;
+  const parsedFrom = parseDateKey(period.from);
+  const parsedTo = parseDateKey(period.to);
+  if (!parsedFrom || !parsedTo) return null;
+
+  if (period.range === 'today') {
+    const prevKey = dateKeyFromUtcDayMs(parsedFrom.utcDayMs - DAY_MS);
+    return buildPeriodFromKeys('today', prevKey, prevKey);
+  }
+
+  if (period.range === 'week') {
+    const prevFrom = dateKeyFromUtcDayMs(parsedFrom.utcDayMs - 7 * DAY_MS);
+    const prevTo = dateKeyFromUtcDayMs(parsedTo.utcDayMs - 7 * DAY_MS);
+    return buildPeriodFromKeys('week', prevFrom, prevTo);
+  }
+
+  if (period.range === 'month') {
+    const prevMonthYear = parsedFrom.month === 1 ? parsedFrom.year - 1 : parsedFrom.year;
+    const prevMonth = parsedFrom.month === 1 ? 12 : parsedFrom.month - 1;
+    const lastDay = new Date(Date.UTC(prevMonthYear, prevMonth, 0, 0, 0, 0, 0)).getUTCDate();
+    return buildPeriodFromKeys(
+      'month',
+      formatDateKey(prevMonthYear, prevMonth, 1),
+      formatDateKey(prevMonthYear, prevMonth, lastDay)
+    );
+  }
+
+  // custom: equal length ending the day before from
+  const inclusiveDays = Math.round((parsedTo.utcDayMs - parsedFrom.utcDayMs) / DAY_MS) + 1;
+  const prevTo = dateKeyFromUtcDayMs(parsedFrom.utcDayMs - DAY_MS);
+  const prevFrom = dateKeyFromUtcDayMs(parsedFrom.utcDayMs - inclusiveDays * DAY_MS);
+  return buildPeriodFromKeys('custom', prevFrom, prevTo);
+}
+
 /**
  * Resolve period boundaries in Asia/Kolkata (UTC+05:30).
  * Returns { ok: true, range, from, to, startUtc, endUtc } or { ok: false, status: 400, message }.
@@ -180,9 +253,98 @@ function getFollowUpWeekNumber(followUpDateKey, periodFromKey, periodToKey) {
   return 4;
 }
 
+function computeLoanDueAmount(loan) {
+  if (!loan) return 0;
+  const parsePart = (val) => {
+    if (val === null || val === undefined || String(val).trim() === '') return 0;
+    const num = Number(val);
+    return Number.isFinite(num) ? num : 0;
+  };
+  return parsePart(loan.pendingEMI) + parsePart(loan.approxPendingFine);
+}
+
+function buildTrendData(metSessions, period, parseAmountFn) {
+  const parsedFrom = parseDateKey(period?.from);
+  const parsedTo = parseDateKey(period?.to);
+  if (!parsedFrom || !parsedTo) {
+    return { granularity: 'day', points: [], total: 0, bestPoint: null };
+  }
+
+  const inclusiveDays = Math.round((parsedTo.utcDayMs - parsedFrom.utcDayMs) / DAY_MS) + 1;
+  const granularity = inclusiveDays <= 31 ? 'day' : 'week';
+  const points = [];
+  const indexByDate = new Map();
+
+  if (granularity === 'day') {
+    for (let i = 0; i < inclusiveDays; i += 1) {
+      const dateKey = dateKeyFromUtcDayMs(parsedFrom.utcDayMs + i * DAY_MS);
+      indexByDate.set(dateKey, points.length);
+      points.push({ date: dateKey, amount: 0 });
+    }
+  } else {
+    const numBlocks = Math.ceil(inclusiveDays / 7);
+    for (let b = 0; b < numBlocks; b += 1) {
+      const dateKey = dateKeyFromUtcDayMs(parsedFrom.utcDayMs + b * 7 * DAY_MS);
+      points.push({ date: dateKey, amount: 0 });
+    }
+  }
+
+  const startMs = period.startUtc.getTime();
+  const endMs = period.endUtc.getTime();
+
+  for (const sess of metSessions || []) {
+    if (!sess || !sess.endTime) continue;
+    const endDate = sess.endTime instanceof Date ? sess.endTime : new Date(sess.endTime);
+    const endTimeMs = endDate.getTime();
+    if (Number.isNaN(endTimeMs) || endTimeMs < startMs || endTimeMs > endMs) continue;
+
+    const istKey = getIstDateKey(endDate);
+    if (!istKey) continue;
+
+    const amount = parseAmountFn(sess);
+    if (amount === null || amount === 0) continue;
+
+    if (granularity === 'day') {
+      const idx = indexByDate.get(istKey);
+      if (idx !== undefined) {
+        points[idx].amount += amount;
+      }
+    } else {
+      const parsedIst = parseDateKey(istKey);
+      if (!parsedIst) continue;
+      const dayOffset = Math.floor((parsedIst.utcDayMs - parsedFrom.utcDayMs) / DAY_MS);
+      const blockIdx = Math.floor(dayOffset / 7);
+      if (blockIdx >= 0 && blockIdx < points.length) {
+        points[blockIdx].amount += amount;
+      }
+    }
+  }
+
+  let total = 0;
+  let bestPoint = null;
+  for (const pt of points) {
+    total += pt.amount;
+    if (pt.amount > 0 && (!bestPoint || pt.amount > bestPoint.amount)) {
+      bestPoint = { date: pt.date, amount: pt.amount };
+    }
+  }
+
+  return {
+    granularity,
+    points,
+    total,
+    bestPoint,
+  };
+}
+
 module.exports = {
   IST_OFFSET_MS,
   parseDateKey,
   resolveReportPeriod,
+  resolvePreviousPeriod,
   getFollowUpWeekNumber,
+  getIstDateKey,
+  shiftDateKey,
+  computeLoanDueAmount,
+  buildTrendData,
 };
