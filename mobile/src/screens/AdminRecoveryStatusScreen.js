@@ -13,12 +13,27 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as SecureStore from 'expo-secure-store';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { adminApiGet } from '../api';
-import {
-  buildRecoveryFormDisplayRows,
-  formatRs,
-  formatShortDate,
-  isNewRecoveryForm,
-} from '../utils/recoveryForm';
+import { formatRs, formatShortDate } from '../utils/recoveryForm';
+
+function formatINR(value) {
+  if (value === null || value === undefined || value === '') return '-';
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '-';
+
+  const isNegative = num < 0;
+  const abs = Math.abs(num);
+  const parts = abs.toFixed(abs % 1 === 0 ? 0 : 2).split('.');
+  let intPart = parts[0];
+  const decPart = parts[1] ? `.${parts[1]}` : '';
+
+  if (intPart.length > 3) {
+    const lastThree = intPart.slice(-3);
+    const otherDigits = intPart.slice(0, -3);
+    intPart = otherDigits.replace(/\B(?=(\d{2})+(?!\d))/g, ',') + ',' + lastThree;
+  }
+
+  return `${isNegative ? '-' : ''}₹${intPart}${decPart}`;
+}
 
 function formatDateValue(val) {
   if (!val) return '-';
@@ -228,7 +243,7 @@ function WeekSection({ week, isLast }) {
 
 export default function AdminRecoveryStatusScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
-  const { taskId, customerName = '', memberId = '' } = route?.params || {};
+  const { taskId } = route?.params || {};
 
   const [statusData, setStatusData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -257,7 +272,7 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
       setError(
         e.isNetworkError || e.message === 'Network request failed'
           ? 'Unable to reach the server. Please check your connection and try again.'
-          : e.message || 'Failed to load recovery status.'
+          : e.message || 'Failed to load recovery report.'
       );
     } finally {
       setLoading(false);
@@ -307,6 +322,8 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
   const outcome = statusData?.outcome || null;
   const recoveryForm = statusData?.recoveryForm || null;
   const formAvailable = Boolean(statusData?.formAvailable && outcome === 'Met' && recoveryForm);
+  const report = statusData?.report || {};
+  const counts = statusData?.counts || {};
   const weeks = Array.isArray(statusData?.weeks) && statusData.weeks.length === 4
     ? statusData.weeks
     : [1, 2, 3, 4].map((w) => ({
@@ -314,6 +331,7 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
         assignmentStatus: 'Not Assigned',
         recoveryStatus: 'Not yet assigned',
       }));
+  const assignedWeeks = weeks.filter((w) => w && w.assignmentStatus === 'Assigned');
 
   return (
     <View style={styles.container}>
@@ -326,14 +344,14 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
         >
           <Ionicons name="arrow-back" size={22} color="#020617" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Recovery Status</Text>
+        <Text style={styles.headerTitle}>Recovery Report</Text>
         <View style={styles.headerSpacer} />
       </View>
 
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color="#2563EB" />
-          <Text style={styles.loadingText}>Loading recovery status...</Text>
+          <Text style={styles.loadingText}>Loading recovery report...</Text>
         </View>
       ) : error ? (
         <View style={styles.center}>
@@ -346,25 +364,51 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
       ) : (
         <ScrollView contentContainerStyle={styles.scrollContent}>
           <View style={styles.card}>
-            <SectionHeader icon="person" title="Customer" />
+            <SectionHeader icon="wallet" title="Amount Summary" />
             <View style={styles.cardBody}>
-              <DetailRow label="Customer Name" value={customerName || '-'} />
-              <DetailRow label="Loan ID" value={memberId || '-'} isLast />
+              <DetailRow label="Total EMI Amount" value={formatINR(report.totalEmiAmount)} />
+              <DetailRow label="Amount Paid" value={formatINR(report.amountPaid ?? 0)} />
+              <DetailRow
+                label="Pending EMI Amount to be Paid"
+                value={formatINR(report.pendingAmount)}
+                isLast
+              />
             </View>
           </View>
 
-          <View style={styles.card}>
-            <SectionHeader icon="trending-up" title="Status Summary" />
-            <View style={styles.cardBody}>
-              {weeks.map((week, idx) => (
-                <WeekSection
-                  key={String(week.weekNumber || idx + 1)}
-                  week={week}
-                  isLast={idx === weeks.length - 1}
-                />
-              ))}
+          <View style={styles.countsRow}>
+            <View style={styles.countCard}>
+              <Text style={styles.countValue}>{counts.timesAssigned ?? 0}</Text>
+              <Text style={styles.countLabel}>Times Assigned</Text>
+            </View>
+            <View style={styles.countCard}>
+              <Text style={[styles.countValue, styles.countVisitedValue]}>
+                {counts.timesVisited ?? 0}
+              </Text>
+              <Text style={styles.countLabel}>Times Visited</Text>
+            </View>
+            <View style={styles.countCard}>
+              <Text style={[styles.countValue, styles.countNotVisitedValue]}>
+                {counts.timesNotVisited ?? 0}
+              </Text>
+              <Text style={styles.countLabel}>Times Not Visited</Text>
             </View>
           </View>
+
+          {assignedWeeks.length > 0 ? (
+            <View style={styles.card}>
+              <SectionHeader icon="trending-up" title="Status Summary" />
+              <View style={styles.cardBody}>
+                {assignedWeeks.map((week, idx) => (
+                  <WeekSection
+                    key={String(week.weekNumber || idx + 1)}
+                    week={week}
+                    isLast={idx === assignedWeeks.length - 1}
+                  />
+                ))}
+              </View>
+            </View>
+          ) : null}
 
           {formAvailable ? (
             <View style={styles.downloadWrap}>
@@ -525,6 +569,46 @@ const styles = StyleSheet.create({
     color: '#0F172A',
     fontWeight: '600',
     textAlign: 'right',
+  },
+  countsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 10,
+  },
+  countCard: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.03,
+    shadowRadius: 4,
+    elevation: 1,
+  },
+  countValue: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#0F172A',
+    marginBottom: 3,
+  },
+  countVisitedValue: {
+    color: '#16A34A',
+  },
+  countNotVisitedValue: {
+    color: '#DC2626',
+  },
+  countLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#64748B',
+    textAlign: 'center',
+    lineHeight: 14,
   },
   remarksBody: {
     fontSize: 13,

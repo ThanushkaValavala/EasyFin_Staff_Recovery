@@ -2,6 +2,7 @@ const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const { buildFormPdf, resolveVisitCountsForPdf } = require('../services/formPdf');
 const { getPublicBaseUrl, FORM_DOWNLOAD_TTL_SECONDS } = require('./formPdfController');
+const { getCustomerVisitDetails } = require('../services/customerVisitStats');
 
 /**
  * GET /api/v1/admin/recovery-tasks
@@ -234,11 +235,68 @@ function pickRecoveryFormFields(rf) {
   return Object.keys(out).length > 0 ? out : null;
 }
 
+function isMissingValue(val) {
+  return val === null || val === undefined || String(val).trim() === '';
+}
+
+function computeTotalEmiAmount(loan) {
+  if (!loan) return null;
+  const pendingEMI = loan.pendingEMI;
+  const approxPendingFine = loan.approxPendingFine;
+  if (isMissingValue(pendingEMI) && isMissingValue(approxPendingFine)) {
+    return null;
+  }
+  const emiNum = Number(pendingEMI);
+  const fineNum = Number(approxPendingFine);
+  const safeEmi = !isMissingValue(pendingEMI) && Number.isFinite(emiNum) ? emiNum : 0;
+  const safeFine = !isMissingValue(approxPendingFine) && Number.isFinite(fineNum) ? fineNum : 0;
+  return safeEmi + safeFine;
+}
+
+function parseNonNegativeAmount(val) {
+  if (isMissingValue(val)) return null;
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return num;
+}
+
+function computeReportSummary(loan, metSessions) {
+  const totalEmiAmount = computeTotalEmiAmount(loan);
+
+  let amountPaid = 0;
+  const seenSessionIds = new Set();
+  for (const sess of metSessions || []) {
+    if (!sess) continue;
+    const sid = sess.sessionId ? String(sess.sessionId) : String(sess._id || '');
+    if (sid && seenSessionIds.has(sid)) continue;
+    if (sid) seenSessionIds.add(sid);
+
+    if (sess.customerMet === true && hasSubmittedForm(sess)) {
+      const rf = sess.recoveryForm;
+      const paidVal = !isMissingValue(rf.amountPaid)
+        ? parseNonNegativeAmount(rf.amountPaid)
+        : parseNonNegativeAmount(rf.amountCollected);
+      if (paidVal !== null) {
+        amountPaid += paidVal;
+      }
+    }
+  }
+
+  const pendingAmount =
+    totalEmiAmount !== null ? Math.max(0, totalEmiAmount - amountPaid) : null;
+
+  return {
+    totalEmiAmount,
+    amountPaid,
+    pendingAmount,
+  };
+}
+
 /**
  * GET /api/v1/admin/recovery-tasks/:id/status
  * Returns assignment status, assigned agent (name, employeeId), recovery status,
- * and remarks, outcome, recoveryForm, nextFollowUpDate, formAvailable
- * from the latest COMPLETED RecoverySession linked by adminAssignmentId.
+ * report, counts, weeks, and remarks, outcome, recoveryForm, nextFollowUpDate,
+ * formAvailable from the latest COMPLETED RecoverySession linked by adminAssignmentId.
  */
 exports.getRecoveryTaskStatus = async (req, res) => {
   try {
@@ -259,7 +317,9 @@ exports.getRecoveryTaskStatus = async (req, res) => {
       });
     }
 
-    const loan = await AdminCustomerLoan.findById(id).select('_id').lean();
+    const loan = await AdminCustomerLoan.findById(id)
+      .select('_id pendingEMI approxPendingFine')
+      .lean();
     if (!loan) {
       return res.status(404).json({
         success: false,
@@ -267,10 +327,29 @@ exports.getRecoveryTaskStatus = async (req, res) => {
       });
     }
 
-    const assignments = await AdminTaskAssignment.find({ loanRef: loan._id })
-      .sort({ createdAt: 1, _id: 1 })
-      .limit(4)
-      .lean();
+    const [assignments, metSessions, visitDetails] = await Promise.all([
+      AdminTaskAssignment.find({ loanRef: loan._id })
+        .sort({ createdAt: 1, _id: 1 })
+        .limit(4)
+        .lean(),
+      RecoverySession
+        ? RecoverySession.find({
+            adminLoanRef: loan._id,
+            status: 'COMPLETED',
+            customerMet: true,
+          })
+            .select('sessionId customerMet recoveryForm')
+            .lean()
+        : Promise.resolve([]),
+      getCustomerVisitDetails(req.models, String(loan._id)),
+    ]);
+
+    const report = computeReportSummary(loan, metSessions);
+    const counts = {
+      timesAssigned: visitDetails.timesAssigned,
+      timesVisited: visitDetails.timesMet,
+      timesNotVisited: visitDetails.timesNotVisited,
+    };
 
     const emptyWeeks = [1, 2, 3, 4].map((w) => ({
       weekNumber: w,
@@ -300,6 +379,8 @@ exports.getRecoveryTaskStatus = async (req, res) => {
         recoveryForm: null,
         nextFollowUpDate: null,
         formAvailable: false,
+        report,
+        counts,
         weeks: emptyWeeks,
       });
     }
@@ -410,6 +491,8 @@ exports.getRecoveryTaskStatus = async (req, res) => {
       recoveryForm,
       nextFollowUpDate,
       formAvailable,
+      report,
+      counts,
       weeks,
     });
   } catch (err) {

@@ -80,16 +80,34 @@ async function getVisitStats(models, customerId, excludeSessionId) {
   };
 }
 
+async function countDistinctSessions(RecoverySession, custOr, customerMet, excludeSessionId) {
+  const sessionFilter = {
+    status: 'COMPLETED',
+    customerMet,
+    $or: custOr,
+  };
+  if (excludeSessionId) {
+    sessionFilter.sessionId = { $ne: String(excludeSessionId) };
+  }
+
+  if (typeof RecoverySession.distinct === 'function') {
+    const distinctIds = await RecoverySession.distinct('sessionId', sessionFilter);
+    return distinctIds.filter(Boolean).length;
+  }
+  const docs = await RecoverySession.find(sessionFilter).select('sessionId').lean();
+  return new Set(docs.map((d) => d && d.sessionId).filter(Boolean)).size;
+}
+
 async function getCustomerVisitDetails(models, customerId, excludeSessionId) {
   if (!models) {
-    return { timesAssigned: 0, timesMet: 0, location: null, personsToVisit: null };
+    return { timesAssigned: 0, timesMet: 0, timesNotVisited: 0, location: null, personsToVisit: null };
   }
 
   const { RecoverySession, AdminTaskAssignment, Assignment } = models;
   const ctx = await resolveCustomerContext(models, customerId);
 
   if (!ctx.raw) {
-    return { timesAssigned: 0, timesMet: 0, location: null, personsToVisit: null };
+    return { timesAssigned: 0, timesMet: 0, timesNotVisited: 0, location: null, personsToVisit: null };
   }
 
   // 1. timesAssigned: count assignment records for this customer
@@ -111,8 +129,9 @@ async function getCustomerVisitDetails(models, customerId, excludeSessionId) {
     });
   }
 
-  // 2. timesMet: distinct sessionIds of COMPLETED + customerMet: true sessions
+  // 2. timesMet & timesNotVisited: distinct sessionIds of COMPLETED sessions
   let timesMet = 0;
+  let timesNotVisited = 0;
   if (RecoverySession) {
     const custOr = [];
     if (ctx.refIdList.length > 0) {
@@ -127,28 +146,17 @@ async function getCustomerVisitDetails(models, customerId, excludeSessionId) {
     }
 
     if (custOr.length > 0) {
-      const sessionFilter = {
-        status: 'COMPLETED',
-        customerMet: true,
-        $or: custOr,
-      };
-      if (excludeSessionId) {
-        sessionFilter.sessionId = { $ne: String(excludeSessionId) };
-      }
-
-      if (typeof RecoverySession.distinct === 'function') {
-        const distinctIds = await RecoverySession.distinct('sessionId', sessionFilter);
-        timesMet = distinctIds.filter(Boolean).length;
-      } else {
-        const docs = await RecoverySession.find(sessionFilter).select('sessionId').lean();
-        timesMet = new Set(docs.map((d) => d && d.sessionId).filter(Boolean)).size;
-      }
+      [timesMet, timesNotVisited] = await Promise.all([
+        countDistinctSessions(RecoverySession, custOr, true, excludeSessionId),
+        countDistinctSessions(RecoverySession, custOr, false, excludeSessionId),
+      ]);
     }
   }
 
   return {
     timesAssigned,
     timesMet,
+    timesNotVisited,
     location: ctx.location,
     personsToVisit: ctx.personsToVisit,
   };

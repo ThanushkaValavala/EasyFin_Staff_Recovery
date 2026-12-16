@@ -80,7 +80,7 @@ export default function AdminRecoveryTasksScreen({ navigation }) {
       </View>
 
       <View style={styles.actionsRow}>
-        {/* Recovery Status */}
+        {/* Recovery Report */}
         <TouchableOpacity
           style={[styles.actionBtn, styles.statusBtn]}
           onPress={() =>
@@ -91,7 +91,7 @@ export default function AdminRecoveryTasksScreen({ navigation }) {
             })
           }
           activeOpacity={0.75}
-          accessibilityLabel="Recovery Status"
+          accessibilityLabel="Recovery Report"
         >
           <Ionicons name="trending-up-outline" size={18} color="#16A34A" />
           <Text
@@ -100,7 +100,7 @@ export default function AdminRecoveryTasksScreen({ navigation }) {
             adjustsFontSizeToFit
             minimumFontScale={0.8}
           >
-            Recovery Status
+            Recovery Report
           </Text>
         </TouchableOpacity>
 
