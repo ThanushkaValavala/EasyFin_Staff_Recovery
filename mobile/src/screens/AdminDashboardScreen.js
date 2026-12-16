@@ -113,6 +113,24 @@ export default function AdminDashboardScreen({ navigation }) {
           <Ionicons name="chevron-forward" size={20} color="#64748B" />
         </View>
       </TouchableOpacity>
+
+      {/* Card 3: Reports */}
+      <TouchableOpacity
+        style={styles.card}
+        onPress={() => navigation.navigate('AdminReports')}
+        activeOpacity={0.85}
+      >
+        <View style={styles.cardHeader}>
+          <View style={[styles.iconBg, { backgroundColor: '#F0FDF4' }]}>
+            <Ionicons name="bar-chart-outline" size={26} color="#16A34A" />
+          </View>
+          <View style={styles.cardBody}>
+            <Text style={styles.cardTitle}>Reports</Text>
+            <Text style={styles.cardSub}>View branch recovery statistics & follow-ups</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color="#64748B" />
+        </View>
+      </TouchableOpacity>
     </ScrollView>
   );
 }

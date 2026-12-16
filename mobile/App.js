@@ -13,6 +13,7 @@ import AdminAssignTasksScreen from './src/screens/AdminAssignTasksScreen';
 import AdminAssignCustomerScreen from './src/screens/AdminAssignCustomerScreen';
 import AdminAssignConfirmScreen from './src/screens/AdminAssignConfirmScreen';
 import AdminAssignmentHistoryScreen from './src/screens/AdminAssignmentHistoryScreen';
+import AdminReportsScreen from './src/screens/AdminReportsScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import DashboardScreen from './src/screens/DashboardScreen';
 import TasksScreen from './src/screens/TasksScreen';
@@ -86,6 +87,11 @@ export default function App() {
           <Stack.Screen
             name="AdminAssignmentHistory"
             component={AdminAssignmentHistoryScreen}
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="AdminReports"
+            component={AdminReportsScreen}
             options={{ headerShown: false }}
           />
 

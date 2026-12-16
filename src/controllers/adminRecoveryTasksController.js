@@ -155,10 +155,18 @@ function extractWeekDetails(assignment, staffMap, session, activeSession) {
           if (typeof rawCustDate === 'string' && rawCustDate.trim()) {
             customerFollowUpDate = rawCustDate.trim();
           }
-        } else if (paymentStatus === 'NOT_PAID' && rf.followUpMentioned === true) {
-          const rawCustDate = rf.followUpDate || '';
-          if (typeof rawCustDate === 'string' && rawCustDate.trim()) {
-            customerFollowUpDate = rawCustDate.trim();
+        } else if (paymentStatus === 'NOT_PAID') {
+          if (rf.followUpMentioned !== false) {
+            const rawCustDate = rf.followUpDate || '';
+            if (typeof rawCustDate === 'string' && rawCustDate.trim()) {
+              customerFollowUpDate = rawCustDate.trim();
+            }
+          }
+        } else if (!paymentStatus) {
+          promisedAmount = rf.promisedAmount !== undefined ? rf.promisedAmount : null;
+          const rawLegacyDate = rf.followUpDate || rf.promisedPaymentDate || rf.nextVisitDate || '';
+          if (typeof rawLegacyDate === 'string' && rawLegacyDate.trim()) {
+            customerFollowUpDate = rawLegacyDate.trim();
           }
         }
         submittedAt = rf.submittedAt || session.endTime || null;

@@ -4,10 +4,12 @@ const router = express.Router();
 const adminAuthController = require('../controllers/adminAuthController');
 const adminRecoveryTasksController = require('../controllers/adminRecoveryTasksController');
 const adminAssignTasksController = require('../controllers/adminAssignTasksController');
+const adminReportsController = require('../controllers/adminReportsController');
 const { adminProtect } = require('../middleware/authMiddleware');
 
 router.post('/auth/login', adminAuthController.login);
 router.get('/me', adminProtect, adminAuthController.getMe);
+router.get('/reports', adminProtect, adminReportsController.getAdminReports);
 router.get('/recovery-tasks', adminProtect, adminRecoveryTasksController.listRecoveryTasks);
 router.get('/recovery-tasks/:id/status', adminProtect, adminRecoveryTasksController.getRecoveryTaskStatus);
 router.get('/recovery-tasks/:id/form-link', adminProtect, adminRecoveryTasksController.createRecoveryTaskFormLink);

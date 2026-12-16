@@ -11,32 +11,45 @@ import {
 
 const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
-function initialYearMonth(selectedDate, todayKey) {
-  const base = isValidDateKey(selectedDate) && selectedDate >= todayKey ? selectedDate : todayKey;
+function initialYearMonth(selectedDate, todayKey, allowPastDates = false) {
+  const base =
+    isValidDateKey(selectedDate) && (allowPastDates || selectedDate >= todayKey)
+      ? selectedDate
+      : todayKey;
   const [y, m] = base.split('-').map((v) => parseInt(v, 10));
   return { year: y, month: m };
 }
 
-export default function DateCalendar({ visible, selectedDate, onSelect, onClose }) {
+export default function DateCalendar({
+  visible,
+  selectedDate,
+  onSelect,
+  onClose,
+  allowPastDates = false,
+  title = 'Select Next Visit Date',
+}) {
   const todayKey = getTodayISTKey();
-  const [ym, setYm] = useState(() => initialYearMonth(selectedDate, todayKey));
+  const [ym, setYm] = useState(() => initialYearMonth(selectedDate, todayKey, allowPastDates));
 
   useEffect(() => {
     if (visible) {
-      setYm(initialYearMonth(selectedDate, getTodayISTKey()));
+      setYm(initialYearMonth(selectedDate, getTodayISTKey(), allowPastDates));
     }
-  }, [visible, selectedDate]);
+  }, [visible, selectedDate, allowPastDates]);
 
   if (!visible) return null;
 
-  const weeks = buildCalendarGrid(ym.year, ym.month, todayKey, selectedDate);
+  const rawWeeks = buildCalendarGrid(ym.year, ym.month, todayKey, selectedDate);
+  const weeks = allowPastDates
+    ? rawWeeks.map((wk) => wk.map((cell) => (cell ? { ...cell, disabled: false } : null)))
+    : rawWeeks;
   const heading = formatMonthYearHeading(ym.year, ym.month);
 
   return (
     <View style={styles.overlay}>
       <View style={styles.card}>
         <View style={styles.topBar}>
-          <Text style={styles.title}>Select Next Visit Date</Text>
+          <Text style={styles.title}>{title}</Text>
           <TouchableOpacity
             onPress={onClose}
             style={styles.closeBtn}

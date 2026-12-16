@@ -155,27 +155,27 @@ function WeekSection({ week, isLast }) {
             iconName="person"
             text={formatAgentLabel(agent)}
           />
-          <View style={styles.weekStatusRowsWrap}>
-            <Text style={styles.weekStatusDetailRow}>
-              <Text style={styles.weekStatusDetailLabel}>Assignment Status: </Text>
-              <Text style={styles.weekStatusDetailValue}>Assigned</Text>
-            </Text>
-            <Text style={styles.weekStatusDetailRow}>
-              <Text style={styles.weekStatusDetailLabel}>Recovery Status: </Text>
-              <Text
-                style={[
-                  styles.weekStatusDetailValue,
-                  recoveryStatusLabel === 'Completed'
-                    ? styles.weekStatusCompleted
-                    : recoveryStatusLabel === 'Active'
+          {!isCompleted ? (
+            <View style={styles.weekStatusRowsWrap}>
+              <Text style={styles.weekStatusDetailRow}>
+                <Text style={styles.weekStatusDetailLabel}>Assignment Status: </Text>
+                <Text style={styles.weekStatusDetailValue}>Assigned</Text>
+              </Text>
+              <Text style={styles.weekStatusDetailRow}>
+                <Text style={styles.weekStatusDetailLabel}>Recovery Status: </Text>
+                <Text
+                  style={[
+                    styles.weekStatusDetailValue,
+                    recoveryStatusLabel === 'Active'
                       ? styles.weekStatusActive
                       : styles.weekStatusNotStarted,
-                ]}
-              >
-                {recoveryStatusLabel}
+                  ]}
+                >
+                  {recoveryStatusLabel}
+                </Text>
               </Text>
-            </Text>
-          </View>
+            </View>
+          ) : null}
 
           {isCompleted && week.outcome === 'Met' ? (
             <>
@@ -222,7 +222,28 @@ function WeekSection({ week, isLast }) {
                     />
                   ) : null}
                 </>
-              ) : null}
+              ) : (
+                <>
+                  {week.amountPaid !== null && week.amountPaid !== undefined ? (
+                    <WeekRowLine
+                      iconName="currency-inr"
+                      text={`Amount paid: ${formatAmountValue(week.amountPaid)}`}
+                    />
+                  ) : null}
+                  {week.customerFollowUpDate ? (
+                    <WeekRowLine
+                      iconName="calendar"
+                      text={`Follow-up date: ${formatDateValue(week.customerFollowUpDate)}`}
+                    />
+                  ) : null}
+                  {week.promisedAmount !== null && week.promisedAmount !== undefined ? (
+                    <WeekRowLine
+                      iconName="currency-inr"
+                      text={`Promised amount: ${formatAmountValue(week.promisedAmount)}`}
+                    />
+                  ) : null}
+                </>
+              )}
             </>
           ) : isCompleted && week.outcome === 'Not Met' ? (
             <>
