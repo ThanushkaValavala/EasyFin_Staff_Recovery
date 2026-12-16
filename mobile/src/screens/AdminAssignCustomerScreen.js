@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -259,6 +259,8 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
   const [submitting, setSubmitting] = useState(false);
   const [assignError, setAssignError] = useState('');
   const [showSuccessModal, setShowSuccessModal] = useState(false);
+  const scrollViewRef = useRef(null);
+  const [selectAgentY, setSelectAgentY] = useState(0);
 
   const handleAuthError = useCallback(async () => {
     await SecureStore.deleteItemAsync('adminToken');
@@ -308,6 +310,10 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
 
   const handleAssignCustomer = async () => {
     if (submitting) return;
+    if (summary?.canAssign !== true) {
+      setAssignError(summary?.blockedReason || 'Assignment is currently blocked.');
+      return;
+    }
     if (!selectedAgent || !selectedAgent._id) {
       setAssignError('Please select an agent before assigning.');
       return;
@@ -336,6 +342,11 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
           ? 'Unable to reach the server. Please check your connection and try again.'
           : e.message || 'Failed to assign customer.'
       );
+      if (e.status === 409) {
+        setSelectedAgent(null);
+        setDropdownOpen(false);
+        await loadAll();
+      }
     } finally {
       setSubmitting(false);
     }
@@ -351,6 +362,34 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
   const branch = summary?.branch || loan?.branch || '';
   const timesAssigned = Number.isFinite(summary?.timesAssigned) ? summary.timesAssigned : 0;
   const customersMet = Number.isFinite(summary?.customersMet) ? summary.customersMet : 0;
+  const canAssign = summary?.canAssign === true;
+  const nextWeek = summary?.nextWeek || null;
+  const blockedReason = summary?.blockedReason || null;
+  const summaryWeeks =
+    Array.isArray(summary?.weeks) && summary.weeks.length === 4
+      ? summary.weeks
+      : [1, 2, 3, 4].map((w) => ({
+          week: w,
+          state: 'locked',
+          assignmentStatus: null,
+        }));
+  const allFourAssigned =
+    timesAssigned >= 4 || summaryWeeks.every((w) => w.state === 'assigned');
+  const unfinishedWeekNumber =
+    summaryWeeks.find((w) => w.state === 'assigned' && w.assignmentStatus !== 'Completed')?.week ||
+    null;
+
+  const handleAvailableWeekAction = () => {
+    if (!canAssign || submitting) return;
+    if (selectedAgent && selectedAgent._id) {
+      handleAssignCustomer();
+      return;
+    }
+    setDropdownOpen(true);
+    if (scrollViewRef.current && selectAgentY > 0) {
+      scrollViewRef.current.scrollTo({ y: selectAgentY, animated: true });
+    }
+  };
 
   const weeks =
     Array.isArray(statusData?.weeks) && statusData.weeks.length === 4
@@ -408,7 +447,11 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
           </TouchableOpacity>
         </View>
       ) : (
-        <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          ref={scrollViewRef}
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+        >
           {/* A. Customer Details (Purple heading & purple customer icon) */}
           <View style={styles.card}>
             <View style={styles.sectionHeader}>
@@ -488,18 +531,97 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
             </View>
           </View>
 
-          {/* F. Select Agent – Same Screen (Blue accent) */}
+          {/* E2. Weekly Assignments (4-week assignment rule) */}
           <View style={styles.card}>
+            <View style={styles.sectionHeader}>
+              <Ionicons name="calendar-outline" size={18} color="#2563EB" />
+              <Text style={styles.blueHeading}>Weekly assignments</Text>
+            </View>
+            <View style={styles.cardBody}>
+              {summaryWeeks.map((w, idx) => {
+                const isLast = idx === summaryWeeks.length - 1;
+                const isAssigned = w.state === 'assigned';
+                const isAvailable = w.state === 'available';
+                const lockPrevWeek = unfinishedWeekNumber || Math.max(1, w.week - 1);
+                const chipStyle =
+                  w.assignmentStatus === 'Completed'
+                    ? styles.statusChipCompleted
+                    : w.assignmentStatus === 'Active'
+                      ? styles.statusChipActive
+                      : styles.statusChipNotStarted;
+                const chipTextStyle =
+                  w.assignmentStatus === 'Completed'
+                    ? styles.statusChipTextCompleted
+                    : w.assignmentStatus === 'Active'
+                      ? styles.statusChipTextActive
+                      : styles.statusChipTextNotStarted;
+
+                return (
+                  <View
+                    key={`summary-week-${w.week}`}
+                    style={[styles.weeklyAssignRow, !isLast && styles.weeklyAssignRowBorder]}
+                  >
+                    <View style={styles.weeklyAssignLeft}>
+                      <Text style={styles.weeklyAssignTitle}>Week {w.week}</Text>
+                      {isAssigned ? (
+                        <Text style={styles.weeklyAssignMeta}>
+                          {formatAgentLabel({ name: w.agentName, employeeId: w.employeeId })}
+                        </Text>
+                      ) : !isAvailable ? (
+                        <Text style={styles.weeklyAssignLockReason}>
+                          Complete Week {lockPrevWeek} recovery first
+                        </Text>
+                      ) : null}
+                    </View>
+
+                    <View style={styles.weeklyAssignRight}>
+                      {isAssigned ? (
+                        <>
+                          <View style={[styles.statusChip, chipStyle]}>
+                            <Text style={[styles.statusChipText, chipTextStyle]}>
+                              {w.assignmentStatus || 'Not Yet Started'}
+                            </Text>
+                          </View>
+                          <View style={styles.disabledStateBadge}>
+                            <Text style={styles.disabledStateBadgeText}>Assigned</Text>
+                          </View>
+                        </>
+                      ) : isAvailable ? (
+                        <TouchableOpacity
+                          style={styles.assignWeekChipBtn}
+                          onPress={handleAvailableWeekAction}
+                          disabled={!canAssign || submitting}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={styles.assignWeekChipBtnText}>Assign Week {w.week}</Text>
+                        </TouchableOpacity>
+                      ) : (
+                        <View style={styles.disabledStateBadge}>
+                          <Text style={styles.disabledStateBadgeText}>Locked</Text>
+                        </View>
+                      )}
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* F. Select Agent – Same Screen (Blue accent) */}
+          <View
+            style={styles.card}
+            onLayout={(e) => setSelectAgentY(e.nativeEvent.layout.y)}
+          >
             <View style={styles.sectionHeader}>
               <Ionicons name="people" size={18} color="#2563EB" />
               <Text style={styles.blueHeading}>Select Agent</Text>
             </View>
 
-            {timesAssigned >= 4 ? (
+            {allFourAssigned ? (
               <View style={styles.limitBox}>
                 <Ionicons name="checkmark-done-circle-outline" size={24} color="#16A34A" style={{ marginRight: 8 }} />
                 <Text style={styles.limitText}>
-                  Maximum of 4 weekly assignments reached for this customer.
+                  All four weekly assignments are done
                 </Text>
               </View>
             ) : agents.length === 0 ? (
@@ -511,9 +633,23 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
               </View>
             ) : (
               <>
+                {!canAssign && blockedReason ? (
+                  <View style={styles.blockedBanner}>
+                    <Ionicons name="lock-closed-outline" size={18} color="#B45309" style={{ marginRight: 8 }} />
+                    <Text style={styles.blockedBannerText}>{blockedReason}</Text>
+                  </View>
+                ) : null}
+
                 <TouchableOpacity
-                  style={[styles.dropdownTrigger, dropdownOpen && styles.dropdownTriggerOpen]}
-                  onPress={() => setDropdownOpen((prev) => !prev)}
+                  style={[
+                    styles.dropdownTrigger,
+                    dropdownOpen && canAssign && styles.dropdownTriggerOpen,
+                    !canAssign && styles.dropdownTriggerDisabled,
+                  ]}
+                  onPress={() => {
+                    if (canAssign) setDropdownOpen((prev) => !prev);
+                  }}
+                  disabled={!canAssign}
                   activeOpacity={0.8}
                   accessibilityLabel="Select Agent Dropdown"
                 >
@@ -526,17 +662,19 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
                         </Text>
                       </>
                     ) : (
-                      <Text style={styles.dropdownPlaceholder}>Select an agent...</Text>
+                      <Text style={styles.dropdownPlaceholder}>
+                        {canAssign ? 'Select an agent...' : 'Assignment locked'}
+                      </Text>
                     )}
                   </View>
                   <Ionicons
-                    name={dropdownOpen ? 'chevron-up' : 'chevron-down'}
+                    name={dropdownOpen && canAssign ? 'chevron-up' : 'chevron-down'}
                     size={20}
-                    color="#2563EB"
+                    color={canAssign ? '#2563EB' : '#94A3B8'}
                   />
                 </TouchableOpacity>
 
-                {dropdownOpen ? (
+                {canAssign && dropdownOpen ? (
                   <View style={styles.dropdownList}>
                     {agents.map((agent, idx) => {
                       const isSelected = selectedAgent && String(selectedAgent._id) === String(agent._id);
@@ -586,9 +724,12 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
 
                 {/* G. Assign Customer Button (Blue) */}
                 <TouchableOpacity
-                  style={[styles.assignCustomerBtn, submitting && styles.assignCustomerBtnDisabled]}
+                  style={[
+                    styles.assignCustomerBtn,
+                    (!canAssign || submitting) && styles.assignCustomerBtnDisabled,
+                  ]}
                   onPress={handleAssignCustomer}
-                  disabled={submitting}
+                  disabled={!canAssign || submitting}
                   activeOpacity={0.85}
                   accessibilityLabel="Assign Customer"
                 >
@@ -597,7 +738,9 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
                   ) : (
                     <>
                       <Ionicons name="person-add-outline" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
-                      <Text style={styles.assignCustomerBtnText}>Assign Customer</Text>
+                      <Text style={styles.assignCustomerBtnText}>
+                        {nextWeek ? `Assign Week ${nextWeek}` : 'Assign Customer'}
+                      </Text>
                     </>
                   )}
                 </TouchableOpacity>
@@ -891,6 +1034,112 @@ const styles = StyleSheet.create({
   dropdownTriggerOpen: {
     borderColor: '#2563EB',
     backgroundColor: '#EFF6FF',
+  },
+  dropdownTriggerDisabled: {
+    backgroundColor: '#F1F5F9',
+    borderColor: '#E2E8F0',
+    opacity: 0.7,
+  },
+  weeklyAssignRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 10,
+    gap: 8,
+  },
+  weeklyAssignRowBorder: {
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  weeklyAssignLeft: {
+    flex: 1,
+  },
+  weeklyAssignTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  weeklyAssignMeta: {
+    fontSize: 12,
+    color: '#475569',
+    marginTop: 2,
+  },
+  weeklyAssignLockReason: {
+    fontSize: 12,
+    color: '#94A3B8',
+    marginTop: 2,
+  },
+  weeklyAssignRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  statusChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  statusChipNotStarted: {
+    backgroundColor: '#FEF3C7',
+  },
+  statusChipActive: {
+    backgroundColor: '#DBEAFE',
+  },
+  statusChipCompleted: {
+    backgroundColor: '#DCFCE7',
+  },
+  statusChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  statusChipTextNotStarted: {
+    color: '#B45309',
+  },
+  statusChipTextActive: {
+    color: '#1D4ED8',
+  },
+  statusChipTextCompleted: {
+    color: '#15803D',
+  },
+  disabledStateBadge: {
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  disabledStateBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#94A3B8',
+  },
+  assignWeekChipBtn: {
+    backgroundColor: '#2563EB',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  assignWeekChipBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  blockedBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 10,
+  },
+  blockedBannerText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#B45309',
   },
   dropdownPlaceholder: {
     fontSize: 14,

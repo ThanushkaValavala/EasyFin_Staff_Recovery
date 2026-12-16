@@ -1,11 +1,114 @@
 const mongoose = require('mongoose');
 
+const MAX_WEEKLY_ASSIGNMENTS = 4;
+const ASSIGN_LOCK_TTL_MS = 15000;
+const MSG_MAX_ASSIGNMENTS = 'Maximum of four weekly assignments reached for this customer';
+const MSG_UNFINISHED_PREVIOUS = 'Complete the previous recovery before assigning the next week';
+
 function isValidObjectId(id) {
   return Boolean(
     id &&
     /^[0-9a-fA-F]{24}$/.test(String(id)) &&
     mongoose.Types.ObjectId.isValid(String(id))
   );
+}
+
+function mapAssignmentStatusLabel(status) {
+  if (status === 'Completed') return 'Completed';
+  if (status === 'In Progress') return 'Active';
+  return 'Not Yet Started';
+}
+
+function orderAssignmentsChronologically(assignments) {
+  return [...assignments].sort((a, b) => {
+    const tA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+    const tB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+    if (tA !== tB) return tA - tB;
+    return String(a._id || '').localeCompare(String(b._id || ''));
+  });
+}
+
+function computeWeeklyAssignmentState(assignments) {
+  const ordered = orderAssignmentsChronologically(assignments);
+  const timesAssigned = ordered.length;
+  const customersMet = ordered.reduce(
+    (sum, item) => sum + (Array.isArray(item.metSessionIds) ? item.metSessionIds.length : 0),
+    0
+  );
+
+  const hasUnfinished = ordered.some((a) => a.status !== 'Completed');
+  let canAssign = false;
+  let nextWeek = null;
+  let blockedReason = null;
+
+  if (timesAssigned >= MAX_WEEKLY_ASSIGNMENTS) {
+    canAssign = false;
+    nextWeek = null;
+    blockedReason = MSG_MAX_ASSIGNMENTS;
+  } else if (hasUnfinished) {
+    canAssign = false;
+    nextWeek = null;
+    blockedReason = MSG_UNFINISHED_PREVIOUS;
+  } else {
+    canAssign = true;
+    nextWeek = timesAssigned + 1;
+    blockedReason = null;
+  }
+
+  // Place assignments with valid weekNumber first, then legacy ones in createdAt order
+  const weekSlots = new Map();
+  const unslotted = [];
+  for (const a of ordered) {
+    const wn = Number(a.weekNumber);
+    if (Number.isInteger(wn) && wn >= 1 && wn <= MAX_WEEKLY_ASSIGNMENTS && !weekSlots.has(wn)) {
+      weekSlots.set(wn, a);
+    } else {
+      unslotted.push(a);
+    }
+  }
+  for (const a of unslotted) {
+    for (let w = 1; w <= MAX_WEEKLY_ASSIGNMENTS; w += 1) {
+      if (!weekSlots.has(w)) {
+        weekSlots.set(w, a);
+        break;
+      }
+    }
+  }
+
+  const weeks = [];
+  for (let w = 1; w <= MAX_WEEKLY_ASSIGNMENTS; w += 1) {
+    const asg = weekSlots.get(w);
+    if (asg) {
+      weeks.push({
+        week: w,
+        state: 'assigned',
+        assignmentStatus: mapAssignmentStatusLabel(asg.status),
+        agentName: asg.staffName || '',
+        employeeId: asg.employeeId || '',
+      });
+    } else if (canAssign && w === nextWeek) {
+      weeks.push({
+        week: w,
+        state: 'available',
+        assignmentStatus: null,
+      });
+    } else {
+      weeks.push({
+        week: w,
+        state: 'locked',
+        assignmentStatus: null,
+      });
+    }
+  }
+
+  return {
+    timesAssigned,
+    customersMet,
+    weeks,
+    canAssign,
+    nextWeek,
+    blockedReason,
+  };
 }
 
 /**
@@ -307,14 +410,18 @@ exports.getAssignSummary = async (req, res) => {
     }
 
     const assignments = await AdminTaskAssignment.find({ loanRef: loan._id })
-      .select('metSessionIds')
+      .select('staffName employeeId weekNumber status metSessionIds createdAt')
+      .sort({ createdAt: 1, _id: 1 })
       .lean();
 
-    const timesAssigned = assignments.length;
-    const customersMet = assignments.reduce(
-      (sum, item) => sum + (Array.isArray(item.metSessionIds) ? item.metSessionIds.length : 0),
-      0
-    );
+    const {
+      timesAssigned,
+      customersMet,
+      weeks,
+      canAssign,
+      nextWeek,
+      blockedReason,
+    } = computeWeeklyAssignmentState(assignments);
 
     return res.status(200).json({
       success: true,
@@ -328,6 +435,10 @@ exports.getAssignSummary = async (req, res) => {
       branch: req.branch,
       timesAssigned,
       customersMet,
+      weeks,
+      canAssign,
+      nextWeek,
+      blockedReason,
     });
   } catch (err) {
     console.error('[adminAssignTasks] getAssignSummary error:', err.message);
@@ -438,57 +549,108 @@ exports.assignTask = async (req, res) => {
       });
     }
 
-    const [loan, staff] = await Promise.all([
-      AdminCustomerLoan.findById(loanId).select('_id memberId').lean(),
-      Staff.findOne({ _id: staffId, isActive: true, role: 'field_officer' })
-        .select('_id name employeeId phone')
-        .lean(),
-    ]);
+    const now = new Date();
+    const lockExpiry = new Date(now.getTime() + ASSIGN_LOCK_TTL_MS);
+
+    const loan = await AdminCustomerLoan.findOneAndUpdate(
+      {
+        _id: loanId,
+        $or: [
+          { assignLockUntil: { $exists: false } },
+          { assignLockUntil: null },
+          { assignLockUntil: { $lte: now } },
+        ],
+      },
+      { $set: { assignLockUntil: lockExpiry } },
+      { new: true, select: '_id memberId' }
+    ).lean();
 
     if (!loan) {
-      return res.status(404).json({
+      const loanExists = await AdminCustomerLoan.exists({ _id: loanId });
+      if (!loanExists) {
+        return res.status(404).json({
+          success: false,
+          message: 'Customer loan not found.',
+        });
+      }
+      const currentCount = await AdminTaskAssignment.countDocuments({ loanRef: loanId });
+      return res.status(409).json({
         success: false,
-        message: 'Customer loan not found.',
+        message: currentCount >= MAX_WEEKLY_ASSIGNMENTS ? MSG_MAX_ASSIGNMENTS : MSG_UNFINISHED_PREVIOUS,
       });
     }
 
-    if (!staff) {
-      return res.status(404).json({
-        success: false,
-        message: 'Active field agent not found in this branch.',
+    try {
+      const staff = await Staff.findOne({ _id: staffId, isActive: true, role: 'field_officer' })
+        .select('_id name employeeId phone')
+        .lean();
+
+      if (!staff) {
+        return res.status(404).json({
+          success: false,
+          message: 'Active field agent not found in this branch.',
+        });
+      }
+
+      const existingAssignments = await AdminTaskAssignment.find({ loanRef: loan._id })
+        .select('status weekNumber createdAt')
+        .sort({ createdAt: 1, _id: 1 })
+        .lean();
+
+      if (existingAssignments.length >= MAX_WEEKLY_ASSIGNMENTS) {
+        return res.status(409).json({
+          success: false,
+          message: MSG_MAX_ASSIGNMENTS,
+        });
+      }
+
+      if (existingAssignments.some((a) => a.status !== 'Completed')) {
+        return res.status(409).json({
+          success: false,
+          message: MSG_UNFINISHED_PREVIOUS,
+        });
+      }
+
+      const weekNumber = existingAssignments.length + 1;
+      const rawWeekNumber = req.body && req.body.weekNumber;
+      if (rawWeekNumber !== undefined && rawWeekNumber !== null && rawWeekNumber !== '') {
+        const parsedWeek = Number(rawWeekNumber);
+        if (!Number.isInteger(parsedWeek) || parsedWeek !== weekNumber) {
+          return res.status(400).json({
+            success: false,
+            message: `Invalid weekNumber. Expected Week ${weekNumber}.`,
+          });
+        }
+      }
+
+      const assignment = await AdminTaskAssignment.create({
+        loanRef: loan._id,
+        memberId: loan.memberId || '',
+        staffId: staff._id,
+        staffName: staff.name || '',
+        employeeId: staff.employeeId || '',
+        staffPhone: staff.phone || '',
+        weekNumber,
+        assignedBy: req.admin._id,
+        assignedByName: req.admin.name || req.admin.phone || 'Admin',
+        status: 'Assigned',
+        metSessionIds: [],
       });
-    }
 
-    const existingCount = await AdminTaskAssignment.countDocuments({ loanRef: loan._id });
-    if (existingCount >= 4) {
-      return res.status(400).json({
-        success: false,
-        message: 'Maximum of 4 weekly assignments already reached for this customer.',
+      const timesAssigned = weekNumber;
+
+      return res.status(201).json({
+        success: true,
+        assignment,
+        timesAssigned,
+        weekNumber,
       });
+    } finally {
+      await AdminCustomerLoan.updateOne(
+        { _id: loanId, assignLockUntil: lockExpiry },
+        { $unset: { assignLockUntil: '' } }
+      ).catch(() => {});
     }
-
-    const weekNumber = existingCount + 1;
-    const assignment = await AdminTaskAssignment.create({
-      loanRef: loan._id,
-      memberId: loan.memberId || '',
-      staffId: staff._id,
-      staffName: staff.name || '',
-      employeeId: staff.employeeId || '',
-      staffPhone: staff.phone || '',
-      weekNumber,
-      assignedBy: req.admin._id,
-      assignedByName: req.admin.name || req.admin.phone || 'Admin',
-      status: 'Assigned',
-      metSessionIds: [],
-    });
-
-    const timesAssigned = await AdminTaskAssignment.countDocuments({ loanRef: loan._id });
-
-    return res.status(201).json({
-      success: true,
-      assignment,
-      timesAssigned,
-    });
   } catch (err) {
     console.error('[adminAssignTasks] assignTask error:', err.message);
     return res.status(500).json({

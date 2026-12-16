@@ -65,7 +65,9 @@ const adminCustomerLoanSchema = new mongoose.Schema(
     // AE: Week 4 Staff Name
     week4StaffName: { type: String },
     // AF: Week 4
-    week4: { type: String }
+    week4: { type: String },
+    // Internal concurrency lease for atomic assignment creation
+    assignLockUntil: { type: Date }
   },
   {
     timestamps: true,

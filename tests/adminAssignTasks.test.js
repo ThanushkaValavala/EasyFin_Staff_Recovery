@@ -166,6 +166,14 @@ describe('Admin Assign Tasks API', { timeout: 30000 }, () => {
     assert.equal(res.body.customer.memberId, b1Loan1.memberId);
     assert.equal(res.body.timesAssigned, 0);
     assert.equal(res.body.customersMet, 0);
+    assert.equal(res.body.canAssign, true);
+    assert.equal(res.body.nextWeek, 1);
+    assert.equal(res.body.blockedReason, null);
+    assert.equal(res.body.weeks.length, 4);
+    assert.deepEqual(res.body.weeks[0], { week: 1, state: 'available', assignmentStatus: null });
+    assert.deepEqual(res.body.weeks[1], { week: 2, state: 'locked', assignmentStatus: null });
+    assert.deepEqual(res.body.weeks[2], { week: 3, state: 'locked', assignmentStatus: null });
+    assert.deepEqual(res.body.weeks[3], { week: 4, state: 'locked', assignmentStatus: null });
   });
 
   it('available-agents returns all active agents of the token branch in order with alreadyAssignedToThisLoan=false', async () => {
@@ -192,7 +200,17 @@ describe('Admin Assign Tasks API', { timeout: 30000 }, () => {
     }
   });
 
-  it('Assign creates assignment and timesAssigned becomes 1 without modifying rounds', async () => {
+  it('Body weekNumber differing from computed week returns 400 (weeks cannot be skipped)', async () => {
+    const res = await request(app)
+      .post(`/api/v1/admin/assign-tasks/${b1Loan1._id}/assign`)
+      .set('Authorization', `Bearer ${branch1AdminToken}`)
+      .send({ staffId: b1Agent._id.toString(), weekNumber: 3 });
+
+    assert.equal(res.status, 400);
+    assert.equal(res.body.success, false);
+  });
+
+  it('Assign creates Week 1 assignment and timesAssigned becomes 1 without modifying rounds', async () => {
     const res = await request(app)
       .post(`/api/v1/admin/assign-tasks/${b1Loan1._id}/assign`)
       .set('Authorization', `Bearer ${branch1AdminToken}`)
@@ -204,6 +222,8 @@ describe('Admin Assign Tasks API', { timeout: 30000 }, () => {
     assert.ok(res.body.assignment._id);
     createdB1AssignmentIds.push(res.body.assignment._id);
     assert.equal(res.body.timesAssigned, 1);
+    assert.equal(res.body.weekNumber, 1);
+    assert.equal(res.body.assignment.weekNumber, 1);
     assert.equal(res.body.assignment.staffId, b1Agent._id.toString());
     assert.equal(res.body.assignment.status, 'Assigned');
 
@@ -217,7 +237,69 @@ describe('Admin Assign Tasks API', { timeout: 30000 }, () => {
     );
   });
 
-  it('Assigning the same agent again to the same loan is allowed (Week 2) and timesAssigned becomes 2', async () => {
+  it('Week 2 is blocked (409) while Week 1 is Assigned or In Progress, and allowed once Completed', async () => {
+    const b1Models = getModels('Branch 1');
+    const week1Id = createdB1AssignmentIds[0];
+
+    // Assigned -> blocked (409) and summary shows Not Yet Started
+    const sumAssigned = await request(app)
+      .get(`/api/v1/admin/assign-tasks/${b1Loan1._id}/summary`)
+      .set('Authorization', `Bearer ${branch1AdminToken}`);
+    assert.equal(sumAssigned.status, 200);
+    assert.equal(sumAssigned.body.canAssign, false);
+    assert.equal(sumAssigned.body.nextWeek, null);
+    assert.equal(
+      sumAssigned.body.blockedReason,
+      'Complete the previous recovery before assigning the next week'
+    );
+    assert.equal(sumAssigned.body.weeks[0].state, 'assigned');
+    assert.equal(sumAssigned.body.weeks[0].assignmentStatus, 'Not Yet Started');
+    assert.equal(sumAssigned.body.weeks[1].state, 'locked');
+
+    const blockedAssigned = await request(app)
+      .post(`/api/v1/admin/assign-tasks/${b1Loan1._id}/assign`)
+      .set('Authorization', `Bearer ${branch1AdminToken}`)
+      .send({ staffId: b1Agent._id.toString() });
+    assert.equal(blockedAssigned.status, 409);
+    assert.equal(
+      blockedAssigned.body.message,
+      'Complete the previous recovery before assigning the next week'
+    );
+
+    // In Progress -> blocked (409) and summary shows Active
+    await b1Models.AdminTaskAssignment.updateOne({ _id: week1Id }, { $set: { status: 'In Progress' } });
+    const sumActive = await request(app)
+      .get(`/api/v1/admin/assign-tasks/${b1Loan1._id}/summary`)
+      .set('Authorization', `Bearer ${branch1AdminToken}`);
+    assert.equal(sumActive.status, 200);
+    assert.equal(sumActive.body.canAssign, false);
+    assert.equal(sumActive.body.weeks[0].assignmentStatus, 'Active');
+
+    const blockedActive = await request(app)
+      .post(`/api/v1/admin/assign-tasks/${b1Loan1._id}/assign`)
+      .set('Authorization', `Bearer ${branch1AdminToken}`)
+      .send({ staffId: b1Agent._id.toString() });
+    assert.equal(blockedActive.status, 409);
+
+    // Completed -> Week 2 allowed (weekNumber 2)
+    await b1Models.AdminTaskAssignment.updateOne({ _id: week1Id }, { $set: { status: 'Completed' } });
+    const sumReady2 = await request(app)
+      .get(`/api/v1/admin/assign-tasks/${b1Loan1._id}/summary`)
+      .set('Authorization', `Bearer ${branch1AdminToken}`);
+    assert.equal(sumReady2.status, 200);
+    assert.equal(sumReady2.body.canAssign, true);
+    assert.equal(sumReady2.body.nextWeek, 2);
+    assert.equal(sumReady2.body.blockedReason, null);
+    assert.equal(sumReady2.body.weeks[0].assignmentStatus, 'Completed');
+    assert.equal(sumReady2.body.weeks[1].state, 'available');
+
+    // Wrong weekNumber in body -> 400
+    const badWeek = await request(app)
+      .post(`/api/v1/admin/assign-tasks/${b1Loan1._id}/assign`)
+      .set('Authorization', `Bearer ${branch1AdminToken}`)
+      .send({ staffId: b1Agent._id.toString(), weekNumber: 4 });
+    assert.equal(badWeek.status, 400);
+
     const dupRes = await request(app)
       .post(`/api/v1/admin/assign-tasks/${b1Loan1._id}/assign`)
       .set('Authorization', `Bearer ${branch1AdminToken}`)
@@ -228,13 +310,6 @@ describe('Admin Assign Tasks API', { timeout: 30000 }, () => {
     createdB1AssignmentIds.push(dupRes.body.assignment._id);
     assert.equal(dupRes.body.timesAssigned, 2);
     assert.equal(dupRes.body.assignment.weekNumber, 2);
-
-    const summaryRes = await request(app)
-      .get(`/api/v1/admin/assign-tasks/${b1Loan1._id}/summary`)
-      .set('Authorization', `Bearer ${branch1AdminToken}`);
-
-    assert.equal(summaryRes.status, 200);
-    assert.equal(summaryRes.body.timesAssigned, 2);
   });
 
   it('All branch agents remain selectable in available-agents after assignment', async () => {
@@ -259,8 +334,21 @@ describe('Admin Assign Tasks API', { timeout: 30000 }, () => {
     assert.equal(res2.body.agents.length, b1Agents.length);
   });
 
-  it('Another agent can be assigned to the same loan (Week 3), and 5th assignment is rejected', async () => {
+  it('Weeks 3 and 4 require prior completion, and 5th assignment returns 409 permanently', async () => {
+    const b1Models = getModels('Branch 1');
+    const week2Id = createdB1AssignmentIds[1];
     const secondAgent = b1Agents.length >= 2 ? b1Agents[1] : b1Agent;
+
+    // Week 2 In Progress -> Week 3 blocked
+    await b1Models.AdminTaskAssignment.updateOne({ _id: week2Id }, { $set: { status: 'In Progress' } });
+    const blocked3 = await request(app)
+      .post(`/api/v1/admin/assign-tasks/${b1Loan1._id}/assign`)
+      .set('Authorization', `Bearer ${branch1AdminToken}`)
+      .send({ staffId: secondAgent._id.toString() });
+    assert.equal(blocked3.status, 409);
+
+    // Week 2 Completed -> Week 3 allowed
+    await b1Models.AdminTaskAssignment.updateOne({ _id: week2Id }, { $set: { status: 'Completed' } });
     const res3 = await request(app)
       .post(`/api/v1/admin/assign-tasks/${b1Loan1._id}/assign`)
       .set('Authorization', `Bearer ${branch1AdminToken}`)
@@ -272,6 +360,11 @@ describe('Admin Assign Tasks API', { timeout: 30000 }, () => {
     assert.equal(res3.body.timesAssigned, 3);
     assert.equal(res3.body.assignment.weekNumber, 3);
 
+    // Week 3 Completed -> Week 4 allowed
+    await b1Models.AdminTaskAssignment.updateOne(
+      { _id: res3.body.assignment._id },
+      { $set: { status: 'Completed' } }
+    );
     const res4 = await request(app)
       .post(`/api/v1/admin/assign-tasks/${b1Loan1._id}/assign`)
       .set('Authorization', `Bearer ${branch1AdminToken}`)
@@ -282,13 +375,28 @@ describe('Admin Assign Tasks API', { timeout: 30000 }, () => {
     assert.equal(res4.body.timesAssigned, 4);
     assert.equal(res4.body.assignment.weekNumber, 4);
 
+    // Week 4 Completed -> 5th attempt still permanently 409
+    await b1Models.AdminTaskAssignment.updateOne(
+      { _id: res4.body.assignment._id },
+      { $set: { status: 'Completed' } }
+    );
+    const sum4 = await request(app)
+      .get(`/api/v1/admin/assign-tasks/${b1Loan1._id}/summary`)
+      .set('Authorization', `Bearer ${branch1AdminToken}`);
+    assert.equal(sum4.status, 200);
+    assert.equal(sum4.body.canAssign, false);
+    assert.equal(sum4.body.nextWeek, null);
+    assert.equal(sum4.body.blockedReason, 'Maximum of four weekly assignments reached for this customer');
+    assert.equal(sum4.body.weeks.every((w) => w.state === 'assigned'), true);
+
     const res5 = await request(app)
       .post(`/api/v1/admin/assign-tasks/${b1Loan1._id}/assign`)
       .set('Authorization', `Bearer ${branch1AdminToken}`)
       .send({ staffId: b1Agent._id.toString() });
 
-    assert.equal(res5.status, 400);
+    assert.equal(res5.status, 409);
     assert.equal(res5.body.success, false);
+    assert.equal(res5.body.message, 'Maximum of four weekly assignments reached for this customer');
   });
 
   it('An agent already assigned to one customer can be assigned to a different customer', async () => {
@@ -321,7 +429,7 @@ describe('Admin Assign Tasks API', { timeout: 30000 }, () => {
     const entry = res.body.assignments.find((item) => item.staffId === b1Agent._id.toString());
     assert.ok(entry);
     assert.equal(entry.staffName, b1Agent.name);
-    assert.equal(entry.status, 'Assigned');
+    assert.equal(entry.status, 'Completed');
     assert.ok(entry.assignedAt);
     assert.ok(entry.assignedByName);
   });
@@ -457,25 +565,152 @@ describe('Admin Assign Tasks API', { timeout: 30000 }, () => {
     );
   });
 
-  it('Multiple assignments of the same agent on the same loan create separate Week 1 and Week 2 records', async () => {
-    const [rA, rB] = await Promise.all([
+  it('Concurrent assign requests in empty, one Completed, and three Completed states allow exactly one 201 and rest 409', async () => {
+    const b1Models = getModels('Branch 1');
+    const secondAgent = b1Agents.length >= 2 ? b1Agents[1] : b1Agent;
+
+    // 1) Empty state: 4 parallel requests (mix of same and different agents)
+    const emptyBatch = await Promise.all([
       request(app)
         .post(`/api/v1/admin/assign-tasks/${b1LoanRace._id}/assign`)
         .set('Authorization', `Bearer ${branch1AdminToken}`)
         .send({ staffId: b1Agent._id.toString() }),
+      request(app)
+        .post(`/api/v1/admin/assign-tasks/${b1LoanRace._id}/assign`)
+        .set('Authorization', `Bearer ${branch1AdminToken}`)
+        .send({ staffId: secondAgent._id.toString() }),
+      request(app)
+        .post(`/api/v1/admin/assign-tasks/${b1LoanRace._id}/assign`)
+        .set('Authorization', `Bearer ${branch1AdminToken}`)
+        .send({ staffId: b1Agent._id.toString() }),
+      request(app)
+        .post(`/api/v1/admin/assign-tasks/${b1LoanRace._id}/assign`)
+        .set('Authorization', `Bearer ${branch1AdminToken}`)
+        .send({ staffId: secondAgent._id.toString() }),
+    ]);
+    for (const r of emptyBatch) {
+      if (r.status === 201 && r.body?.assignment?._id) {
+        createdB1AssignmentIds.push(r.body.assignment._id);
+      }
+    }
+    assert.equal(emptyBatch.filter((r) => r.status === 201).length, 1);
+    assert.equal(emptyBatch.filter((r) => r.status === 409).length, 3);
+
+    // 2) One Completed state
+    await b1Models.AdminTaskAssignment.updateMany(
+      { loanRef: b1LoanRace._id },
+      { $set: { status: 'Completed' } }
+    );
+    const oneCompBatch = await Promise.all([
+      request(app)
+        .post(`/api/v1/admin/assign-tasks/${b1LoanRace._id}/assign`)
+        .set('Authorization', `Bearer ${branch1AdminToken}`)
+        .send({ staffId: b1Agent._id.toString() }),
+      request(app)
+        .post(`/api/v1/admin/assign-tasks/${b1LoanRace._id}/assign`)
+        .set('Authorization', `Bearer ${branch1AdminToken}`)
+        .send({ staffId: secondAgent._id.toString() }),
       request(app)
         .post(`/api/v1/admin/assign-tasks/${b1LoanRace._id}/assign`)
         .set('Authorization', `Bearer ${branch1AdminToken}`)
         .send({ staffId: b1Agent._id.toString() }),
     ]);
-
-    for (const r of [rA, rB]) {
+    for (const r of oneCompBatch) {
       if (r.status === 201 && r.body?.assignment?._id) {
         createdB1AssignmentIds.push(r.body.assignment._id);
       }
     }
+    assert.equal(oneCompBatch.filter((r) => r.status === 201).length, 1);
+    assert.equal(oneCompBatch.filter((r) => r.status === 409).length, 2);
 
-    assert.deepEqual([rA.status, rB.status], [201, 201]);
+    // Complete Week 2 and create+complete Week 3 to test Three Completed state
+    await b1Models.AdminTaskAssignment.updateMany(
+      { loanRef: b1LoanRace._id },
+      { $set: { status: 'Completed' } }
+    );
+    const w3Res = await request(app)
+      .post(`/api/v1/admin/assign-tasks/${b1LoanRace._id}/assign`)
+      .set('Authorization', `Bearer ${branch1AdminToken}`)
+      .send({ staffId: b1Agent._id.toString() });
+    assert.equal(w3Res.status, 201);
+    createdB1AssignmentIds.push(w3Res.body.assignment._id);
+    await b1Models.AdminTaskAssignment.updateMany(
+      { loanRef: b1LoanRace._id },
+      { $set: { status: 'Completed' } }
+    );
+
+    // 3) Three Completed state
+    const threeCompBatch = await Promise.all([
+      request(app)
+        .post(`/api/v1/admin/assign-tasks/${b1LoanRace._id}/assign`)
+        .set('Authorization', `Bearer ${branch1AdminToken}`)
+        .send({ staffId: b1Agent._id.toString() }),
+      request(app)
+        .post(`/api/v1/admin/assign-tasks/${b1LoanRace._id}/assign`)
+        .set('Authorization', `Bearer ${branch1AdminToken}`)
+        .send({ staffId: secondAgent._id.toString() }),
+    ]);
+    for (const r of threeCompBatch) {
+      if (r.status === 201 && r.body?.assignment?._id) {
+        createdB1AssignmentIds.push(r.body.assignment._id);
+      }
+    }
+    assert.equal(threeCompBatch.filter((r) => r.status === 201).length, 1);
+    assert.equal(threeCompBatch.filter((r) => r.status === 409).length, 1);
+
+    const finalDocs = await b1Models.AdminTaskAssignment.find({ loanRef: b1LoanRace._id })
+      .sort({ createdAt: 1, _id: 1 })
+      .lean();
+    assert.equal(finalDocs.length, 4);
+    assert.deepEqual(
+      finalDocs.map((d) => d.weekNumber),
+      [1, 2, 3, 4]
+    );
+  });
+
+  it('Summary handles legacy assignments without weekNumber ordered by createdAt', async () => {
+    const b1Models = getModels('Branch 1');
+    const legacyLoan = await b1Models.AdminCustomerLoan.create({
+      name: `Test Legacy Loan ${Date.now()}`,
+      memberId: `TEST-LEGACY-${Date.now()}`,
+    });
+    createdB1LoanIds.push(legacyLoan._id);
+
+    const t1 = new Date(Date.now() - 20000);
+    const t2 = new Date(Date.now() - 10000);
+    const leg1 = await b1Models.AdminTaskAssignment.create({
+      loanRef: legacyLoan._id,
+      memberId: legacyLoan.memberId,
+      staffId: b1Agent._id,
+      staffName: b1Agent.name || '',
+      employeeId: b1Agent.employeeId || '',
+      status: 'Completed',
+      createdAt: t1,
+    });
+    const leg2 = await b1Models.AdminTaskAssignment.create({
+      loanRef: legacyLoan._id,
+      memberId: legacyLoan.memberId,
+      staffId: b1Agent._id,
+      staffName: b1Agent.name || '',
+      employeeId: b1Agent.employeeId || '',
+      status: 'Assigned',
+      createdAt: t2,
+    });
+    createdB1AssignmentIds.push(leg1._id, leg2._id);
+
+    const sumRes = await request(app)
+      .get(`/api/v1/admin/assign-tasks/${legacyLoan._id}/summary`)
+      .set('Authorization', `Bearer ${branch1AdminToken}`);
+    assert.equal(sumRes.status, 200);
+    assert.equal(sumRes.body.timesAssigned, 2);
+    assert.equal(sumRes.body.canAssign, false);
+    assert.equal(sumRes.body.nextWeek, null);
+    assert.equal(sumRes.body.weeks[0].state, 'assigned');
+    assert.equal(sumRes.body.weeks[0].assignmentStatus, 'Completed');
+    assert.equal(sumRes.body.weeks[1].state, 'assigned');
+    assert.equal(sumRes.body.weeks[1].assignmentStatus, 'Not Yet Started');
+    assert.equal(sumRes.body.weeks[2].state, 'locked');
+    assert.equal(sumRes.body.weeks[3].state, 'locked');
   });
 
   it('GET /assign-tasks/customers returns all branch customers with location and isolates branches', async () => {
