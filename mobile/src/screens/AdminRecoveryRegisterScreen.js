@@ -11,12 +11,14 @@ import * as SecureStore from 'expo-secure-store';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { API_URL } from '../config';
 import { downloadAndSaveAdminExport } from '../utils/pdfDownload';
+import { openDownloadedExportFile } from '../utils/downloadNotifications';
 
 export default function AdminRecoveryRegisterScreen({ navigation }) {
   const insets = useSafeAreaInsets();
   const [downloading, setDownloading] = useState(false);
   const [status, setStatus] = useState(null);
   const [savedFilename, setSavedFilename] = useState('');
+  const [savedFile, setSavedFile] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
 
   const handleDownloadExcel = async () => {
@@ -24,6 +26,7 @@ export default function AdminRecoveryRegisterScreen({ navigation }) {
     setDownloading(true);
     setStatus(null);
     setSavedFilename('');
+    setSavedFile(null);
     setErrorMsg('');
     try {
       const [token, adminJson] = await Promise.all([
@@ -55,7 +58,14 @@ export default function AdminRecoveryRegisterScreen({ navigation }) {
       });
 
       if (!result?.authHandled) {
-        setSavedFilename(result?.filename || `Recovery_Register_${branchPart}.xlsx`);
+        const resolvedName = result?.filename || `Recovery_Register_${branchPart}.xlsx`;
+        setSavedFilename(resolvedName);
+        setSavedFile({
+          uri: result?.uri || '',
+          filename: resolvedName,
+          mimeType: result?.mimeType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          notificationDenied: Boolean(result?.notificationDenied),
+        });
         setStatus('success');
       }
     } catch (e) {
@@ -69,6 +79,19 @@ export default function AdminRecoveryRegisterScreen({ navigation }) {
       );
     } finally {
       setDownloading(false);
+    }
+  };
+
+  const handleOpenSavedFile = async () => {
+    if (!savedFile?.uri) return;
+    setErrorMsg('');
+    try {
+      await openDownloadedExportFile({
+        uri: savedFile.uri,
+        mimeType: savedFile.mimeType,
+      });
+    } catch (e) {
+      setErrorMsg(e?.message || 'Could not open the downloaded Excel file.');
     }
   };
 
@@ -117,11 +140,29 @@ export default function AdminRecoveryRegisterScreen({ navigation }) {
           </TouchableOpacity>
 
           {status === 'success' ? (
-            <Text style={styles.successText}>
-              {savedFilename
-                ? `Saved to Downloads: ${savedFilename}`
-                : 'Recovery Register Excel saved to Downloads.'}
-            </Text>
+            <View style={styles.feedbackBox}>
+              <Text style={styles.successText}>
+                {savedFilename
+                  ? `Saved to Downloads: ${savedFilename}`
+                  : 'Recovery Register Excel saved to Downloads.'}
+              </Text>
+              {savedFile?.notificationDenied && savedFile?.uri ? (
+                <View style={styles.fallbackWrap}>
+                  <Text style={styles.fallbackHint}>
+                    Notifications are turned off. Tap Open File to view your workbook.
+                  </Text>
+                  <TouchableOpacity
+                    style={styles.openFileBtn}
+                    onPress={handleOpenSavedFile}
+                    activeOpacity={0.85}
+                  >
+                    <Ionicons name="open-outline" size={16} color="#15803D" style={{ marginRight: 6 }} />
+                    <Text style={styles.openFileBtnText}>Open File</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+              {errorMsg ? <Text style={styles.errorText}>{errorMsg}</Text> : null}
+            </View>
           ) : status === 'error' || errorMsg ? (
             <Text style={styles.errorText}>{errorMsg}</Text>
           ) : null}
@@ -231,6 +272,37 @@ const styles = StyleSheet.create({
     color: '#15803D',
     fontWeight: '600',
     textAlign: 'center',
+  },
+  feedbackBox: {
+    width: '100%',
+    alignItems: 'center',
+  },
+  fallbackWrap: {
+    marginTop: 10,
+    alignItems: 'center',
+    width: '100%',
+  },
+  fallbackHint: {
+    fontSize: 12,
+    color: '#475569',
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  openFileBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#15803D',
+    backgroundColor: '#DCFCE7',
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+  },
+  openFileBtnText: {
+    color: '#15803D',
+    fontSize: 13,
+    fontWeight: '700',
   },
   errorText: {
     marginTop: 12,

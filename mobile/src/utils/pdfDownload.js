@@ -3,6 +3,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { StorageAccessFramework, downloadAsync } from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
 import * as Sharing from 'expo-sharing';
+import { notifyAdminDownloadComplete } from './downloadNotifications';
 
 const DOWNLOADS_DIR_URI_KEY = 'easyfin_android_downloads_dir_uri';
 
@@ -242,7 +243,19 @@ export async function downloadAndSaveAdminExport({
             bytes,
             magicType
           );
-          return { authHandled: false, uri: savedUri, filename: resolvedFilename };
+          const notifResult = await notifyAdminDownloadComplete({
+            uri: savedUri,
+            filename: resolvedFilename,
+            mimeType,
+          });
+          return {
+            authHandled: false,
+            uri: savedUri,
+            filename: resolvedFilename,
+            mimeType,
+            notificationShown: notifResult.notified,
+            notificationDenied: notifResult.permissionDenied,
+          };
         } catch (_) {
           await SecureStore.deleteItemAsync(DOWNLOADS_DIR_URI_KEY).catch(() => {});
         }
@@ -269,7 +282,20 @@ export async function downloadAndSaveAdminExport({
       );
       await SecureStore.setItemAsync(DOWNLOADS_DIR_URI_KEY, pickedDir.uri).catch(() => {});
 
-      return { authHandled: false, uri: savedUri, filename: resolvedFilename };
+      const notifResult = await notifyAdminDownloadComplete({
+        uri: savedUri,
+        filename: resolvedFilename,
+        mimeType,
+      });
+
+      return {
+        authHandled: false,
+        uri: savedUri,
+        filename: resolvedFilename,
+        mimeType,
+        notificationShown: notifResult.notified,
+        notificationDenied: notifResult.permissionDenied,
+      };
     }
 
     const localTarget = new File(Paths.document, resolvedFilename);

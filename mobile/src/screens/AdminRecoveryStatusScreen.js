@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { adminApiGet } from '../api';
 import { API_URL } from '../config';
 import { downloadAndSaveAdminExport } from '../utils/pdfDownload';
+import { openDownloadedExportFile } from '../utils/downloadNotifications';
 import { formatRs, formatShortDate } from '../utils/recoveryForm';
 
 function formatINR(value) {
@@ -277,6 +278,7 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
   const [combinedDownloading, setCombinedDownloading] = useState(false);
   const [combinedDownloadStatus, setCombinedDownloadStatus] = useState(null);
   const [combinedSavedFilename, setCombinedSavedFilename] = useState('');
+  const [combinedSavedFile, setCombinedSavedFile] = useState(null);
   const [combinedDownloadError, setCombinedDownloadError] = useState('');
 
   const loadStatus = useCallback(async () => {
@@ -322,6 +324,7 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
     setCombinedDownloading(true);
     setCombinedDownloadStatus(null);
     setCombinedSavedFilename('');
+    setCombinedSavedFile(null);
     setCombinedDownloadError('');
     try {
       const token = await SecureStore.getItemAsync('adminToken');
@@ -340,7 +343,14 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
         },
       });
       if (!result?.authHandled) {
-        setCombinedSavedFilename(result?.filename || `Recovery_Feedback_${safeId}.pdf`);
+        const resolvedName = result?.filename || `Recovery_Feedback_${safeId}.pdf`;
+        setCombinedSavedFilename(resolvedName);
+        setCombinedSavedFile({
+          uri: result?.uri || '',
+          filename: resolvedName,
+          mimeType: result?.mimeType || 'application/pdf',
+          notificationDenied: Boolean(result?.notificationDenied),
+        });
         setCombinedDownloadStatus('success');
       }
     } catch (e) {
@@ -354,6 +364,19 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
       );
     } finally {
       setCombinedDownloading(false);
+    }
+  };
+
+  const handleOpenCombinedFile = async () => {
+    if (!combinedSavedFile?.uri) return;
+    setCombinedDownloadError('');
+    try {
+      await openDownloadedExportFile({
+        uri: combinedSavedFile.uri,
+        mimeType: combinedSavedFile.mimeType,
+      });
+    } catch (e) {
+      setCombinedDownloadError(e?.message || 'Could not open the downloaded PDF file.');
     }
   };
 
@@ -465,11 +488,31 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
               )}
             </TouchableOpacity>
             {combinedDownloadStatus === 'success' ? (
-              <Text style={styles.downloadSuccessText}>
-                {combinedSavedFilename
-                  ? `Saved to Downloads: ${combinedSavedFilename}`
-                  : 'Combined Agent Feedback PDF saved to Downloads.'}
-              </Text>
+              <View style={styles.downloadFeedbackBox}>
+                <Text style={styles.downloadSuccessText}>
+                  {combinedSavedFilename
+                    ? `Saved to Downloads: ${combinedSavedFilename}`
+                    : 'Combined Agent Feedback PDF saved to Downloads.'}
+                </Text>
+                {combinedSavedFile?.notificationDenied && combinedSavedFile?.uri ? (
+                  <View style={styles.fallbackWrap}>
+                    <Text style={styles.fallbackHint}>
+                      Notifications are turned off. Tap Open File to view your PDF.
+                    </Text>
+                    <TouchableOpacity
+                      style={styles.openFileBtn}
+                      onPress={handleOpenCombinedFile}
+                      activeOpacity={0.85}
+                    >
+                      <Ionicons name="open-outline" size={16} color="#15803D" style={{ marginRight: 6 }} />
+                      <Text style={styles.openFileBtnText}>Open File</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
+                {combinedDownloadError ? (
+                  <Text style={styles.downloadErrorText}>{combinedDownloadError}</Text>
+                ) : null}
+              </View>
             ) : combinedDownloadStatus === 'error' || combinedDownloadError ? (
               <Text style={styles.downloadErrorText}>{combinedDownloadError}</Text>
             ) : null}
@@ -679,6 +722,37 @@ const styles = StyleSheet.create({
     color: '#15803D',
     textAlign: 'center',
     fontWeight: '600',
+  },
+  downloadFeedbackBox: {
+    alignItems: 'center',
+    width: '100%',
+  },
+  fallbackWrap: {
+    marginTop: 8,
+    alignItems: 'center',
+    width: '100%',
+  },
+  fallbackHint: {
+    fontSize: 12,
+    color: '#475569',
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  openFileBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#15803D',
+    backgroundColor: '#DCFCE7',
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+  },
+  openFileBtnText: {
+    color: '#15803D',
+    fontSize: 13,
+    fontWeight: '700',
   },
   downloadErrorText: {
     marginTop: 8,

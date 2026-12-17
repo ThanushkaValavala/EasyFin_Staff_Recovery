@@ -707,4 +707,24 @@ describe('Admin Recovery Exports (Combined PDF & Recovery Register Excel)', () =
       : 0;
     assert.equal(uploadsAfter, uploadsBefore, 'No permanent files should be created on disk');
   });
+
+  it('uses the standard OOXML root relationship URI and /xl/workbook.xml target in _rels/.rels', async () => {
+    const res = await invokeProtectedRoute(adminRecoveryExportsController.exportRecoveryRegisterExcel, {
+      token: b1AdminToken,
+    });
+
+    assert.equal(res.status, 200);
+    const zipEntries = parseZipEntries(res.body);
+    assert.ok(zipEntries.has('_rels/.rels'), 'XLSX package must include _rels/.rels');
+
+    const rootRels = zipEntries.get('_rels/.rels');
+    assert.match(
+      rootRels,
+      /<Relationship\b[^>]*\bType="http:\/\/schemas\.openxmlformats\.org\/officeDocument\/2006\/relationships\/officeDocument"[^>]*\bTarget="\/xl\/workbook\.xml"[^>]*\/>/
+    );
+    assert.ok(
+      !rootRels.includes('"http://schemas.openxmlformats.org/officeDocument/2006/officeDocument"'),
+      'Legacy incorrect officeDocument relationship URI must not be present'
+    );
+  });
 });
