@@ -1,6 +1,10 @@
-import { File, Paths } from 'expo-file-system';
-import { downloadAsync } from 'expo-file-system/legacy';
+import { Platform } from 'react-native';
+import { Directory, File, Paths } from 'expo-file-system';
+import { StorageAccessFramework, downloadAsync } from 'expo-file-system/legacy';
+import * as SecureStore from 'expo-secure-store';
 import * as Sharing from 'expo-sharing';
+
+const DOWNLOADS_DIR_URI_KEY = 'easyfin_android_downloads_dir_uri';
 
 function sanitizeIdPart(value, fallback = 'form') {
   const cleaned = String(value || '').replace(/[^A-Za-z0-9_-]/g, '');
@@ -127,35 +131,82 @@ function extractFilenameFromHeaders(headers) {
   return null;
 }
 
+function hasPdfSignature(bytes) {
+  return (
+    Boolean(bytes) &&
+    bytes.length >= 4 &&
+    bytes[0] === 0x25 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x44 &&
+    bytes[3] === 0x46
+  );
+}
+
+function hasValidZipSignature(bytes) {
+  if (!bytes || bytes.length < 22) return false;
+  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b || bytes[2] !== 0x03 || bytes[3] !== 0x04) {
+    return false;
+  }
+  const minOffset = Math.max(0, bytes.length - 65557);
+  for (let i = bytes.length - 22; i >= minOffset; i -= 1) {
+    if (
+      bytes[i] === 0x50 &&
+      bytes[i + 1] === 0x4b &&
+      bytes[i + 2] === 0x05 &&
+      bytes[i + 3] === 0x06
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function validateDownloadedBytes(bytes, magicType, expectedLength) {
+  if (!bytes || bytes.length === 0) {
+    throw new Error('Downloaded file was empty.');
+  }
+  if (Number.isFinite(expectedLength) && expectedLength > 0 && bytes.length !== expectedLength) {
+    throw new Error('Downloaded file size did not match server response.');
+  }
+  if (magicType === 'pdf' && !hasPdfSignature(bytes)) {
+    throw new Error('The downloaded file was not a valid PDF.');
+  }
+  if (magicType === 'xlsx' && !hasValidZipSignature(bytes)) {
+    throw new Error('The downloaded file was not a valid Excel workbook.');
+  }
+}
+
+function writeBinaryToSafDirectory(dirUri, filename, mimeType, bytes, magicType) {
+  const dir = new Directory(dirUri);
+  const targetFile = dir.createFile(filename, mimeType);
+  targetFile.write(bytes);
+  return targetFile.bytes().then((writtenBytes) => {
+    validateDownloadedBytes(writtenBytes, magicType, bytes.length);
+    return targetFile.uri;
+  });
+}
+
 /**
  * Download an admin export (PDF or XLSX) using Bearer authentication,
- * verify its magic bytes, and share/save it via Sharing.shareAsync.
+ * verify its binary integrity, and save it directly to the device Downloads folder
+ * without opening the system share sheet.
  */
-export async function downloadAndShareAdminExport({
+export async function downloadAndSaveAdminExport({
   url,
   defaultFilename,
   magicType = 'pdf',
   mimeType = 'application/pdf',
-  dialogTitle = 'EasyFin Export',
-  uti = 'com.adobe.pdf',
   headers,
   onAuthError,
 }) {
-  const sharingAvailable = await Sharing.isAvailableAsync();
-  if (!sharingAvailable) {
-    throw new Error('Sharing is not available on this device.');
-  }
-
   const ts = Date.now();
   const safeDefault = String(defaultFilename || 'export').replace(/[^A-Za-z0-9._-]/g, '') || 'export';
   const tempFile = new File(Paths.cache, `tmp_${ts}_${safeDefault}`);
-  let finalFile = null;
 
   try {
     const result = await downloadAsync(url, tempFile.uri, headers ? { headers } : {});
 
     if (onAuthError && (result.status === 401 || result.status === 403)) {
-      deleteTempFileQuietly(tempFile);
       await onAuthError(result.status);
       return { authHandled: true };
     }
@@ -173,51 +224,59 @@ export async function downloadAndShareAdminExport({
     }
 
     const bytes = await tempFile.bytes();
-    const isPdf =
-      magicType === 'pdf' &&
-      bytes &&
-      bytes.length >= 4 &&
-      bytes[0] === 0x25 &&
-      bytes[1] === 0x50 &&
-      bytes[2] === 0x44 &&
-      bytes[3] === 0x46;
-
-    const isXlsx =
-      magicType === 'xlsx' &&
-      bytes &&
-      bytes.length >= 4 &&
-      bytes[0] === 0x50 &&
-      bytes[1] === 0x4b &&
-      bytes[2] === 0x03 &&
-      bytes[3] === 0x04;
-
-    if (!isPdf && !isXlsx) {
-      throw new Error(
-        magicType === 'xlsx'
-          ? 'The downloaded file was not a valid Excel workbook.'
-          : 'The downloaded file was not a valid PDF.'
-      );
-    }
+    const contentLengthHeader = getHeaderCaseInsensitive(result.headers, 'Content-Length');
+    const expectedLength = contentLengthHeader ? Number.parseInt(contentLengthHeader, 10) : NaN;
+    validateDownloadedBytes(bytes, magicType, expectedLength);
 
     const headerFilename = extractFilenameFromHeaders(result.headers);
     const resolvedFilename = headerFilename || safeDefault;
-    const targetFile = new File(Paths.cache, resolvedFilename);
-    deleteTempFileQuietly(targetFile);
-    tempFile.move(targetFile);
-    finalFile = targetFile;
 
-    await Sharing.shareAsync(finalFile.uri, {
-      mimeType,
-      dialogTitle,
-      UTI: uti,
-    });
+    if (Platform.OS === 'android') {
+      const savedDirUri = await SecureStore.getItemAsync(DOWNLOADS_DIR_URI_KEY).catch(() => null);
+      if (savedDirUri) {
+        try {
+          const savedUri = await writeBinaryToSafDirectory(
+            savedDirUri,
+            resolvedFilename,
+            mimeType,
+            bytes,
+            magicType
+          );
+          return { authHandled: false, uri: savedUri, filename: resolvedFilename };
+        } catch (_) {
+          await SecureStore.deleteItemAsync(DOWNLOADS_DIR_URI_KEY).catch(() => {});
+        }
+      }
 
-    return { authHandled: false, uri: finalFile.uri, filename: resolvedFilename };
-  } catch (err) {
-    deleteTempFileQuietly(tempFile);
-    if (finalFile && !err?.message?.includes('Sharing')) {
-      deleteTempFileQuietly(finalFile);
+      const initialUri = StorageAccessFramework.getUriForDirectoryInRoot('Download');
+      let pickedDir;
+      try {
+        pickedDir = await Directory.pickDirectoryAsync(initialUri);
+      } catch (_) {
+        throw new Error('Download cancelled. Please select your Downloads folder to save the file.');
+      }
+
+      if (!pickedDir?.uri) {
+        throw new Error('No Downloads folder was selected.');
+      }
+
+      const savedUri = await writeBinaryToSafDirectory(
+        pickedDir.uri,
+        resolvedFilename,
+        mimeType,
+        bytes,
+        magicType
+      );
+      await SecureStore.setItemAsync(DOWNLOADS_DIR_URI_KEY, pickedDir.uri).catch(() => {});
+
+      return { authHandled: false, uri: savedUri, filename: resolvedFilename };
     }
-    throw err;
+
+    const localTarget = new File(Paths.document, resolvedFilename);
+    deleteTempFileQuietly(localTarget);
+    tempFile.move(localTarget);
+    return { authHandled: false, uri: localTarget.uri, filename: resolvedFilename };
+  } finally {
+    deleteTempFileQuietly(tempFile);
   }
 }

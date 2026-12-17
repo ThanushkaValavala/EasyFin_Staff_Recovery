@@ -158,6 +158,7 @@ exports.downloadCombinedFeedbackPdf = async (req, res) => {
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', pdfBuffer.length);
     res.setHeader('X-Loan-Id', safeLoanId);
     res.setHeader('Cache-Control', 'no-store');
     return res.status(200).send(pdfBuffer);
@@ -194,6 +195,7 @@ exports.exportRecoveryRegisterExcel = async (req, res) => {
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     );
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', xlsxBuffer.length);
     res.setHeader('X-Branch', String(req.branch || ''));
     res.setHeader('Cache-Control', 'no-store');
     return res.status(200).send(xlsxBuffer);

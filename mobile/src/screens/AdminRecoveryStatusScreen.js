@@ -6,7 +6,6 @@ import {
   StyleSheet,
   ScrollView,
   ActivityIndicator,
-  Linking,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -14,7 +13,7 @@ import * as SecureStore from 'expo-secure-store';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { adminApiGet } from '../api';
 import { API_URL } from '../config';
-import { downloadAndShareAdminExport } from '../utils/pdfDownload';
+import { downloadAndSaveAdminExport } from '../utils/pdfDownload';
 import { formatRs, formatShortDate } from '../utils/recoveryForm';
 
 function formatINR(value) {
@@ -275,11 +274,9 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
   const [statusData, setStatusData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [formDownloading, setFormDownloading] = useState(false);
-  const [formDownloadStatus, setFormDownloadStatus] = useState(null);
-  const [formDownloadError, setFormDownloadError] = useState('');
   const [combinedDownloading, setCombinedDownloading] = useState(false);
   const [combinedDownloadStatus, setCombinedDownloadStatus] = useState(null);
+  const [combinedSavedFilename, setCombinedSavedFilename] = useState('');
   const [combinedDownloadError, setCombinedDownloadError] = useState('');
 
   const loadStatus = useCallback(async () => {
@@ -324,18 +321,17 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
     if (combinedDownloading || !taskId) return;
     setCombinedDownloading(true);
     setCombinedDownloadStatus(null);
+    setCombinedSavedFilename('');
     setCombinedDownloadError('');
     try {
       const token = await SecureStore.getItemAsync('adminToken');
       const memberIdPart = route?.params?.memberId ? String(route.params.memberId) : String(taskId);
       const safeId = memberIdPart.replace(/[^A-Za-z0-9_-]/g, '') || String(taskId);
-      const result = await downloadAndShareAdminExport({
+      const result = await downloadAndSaveAdminExport({
         url: `${API_URL}/admin/recovery-tasks/${encodeURIComponent(taskId)}/combined-feedback.pdf`,
         defaultFilename: `Recovery_Feedback_${safeId}.pdf`,
         magicType: 'pdf',
         mimeType: 'application/pdf',
-        dialogTitle: 'Combined Agent Feedback PDF',
-        uti: 'com.adobe.pdf',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         onAuthError: async () => {
           await SecureStore.deleteItemAsync('adminToken');
@@ -344,6 +340,7 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
         },
       });
       if (!result?.authHandled) {
+        setCombinedSavedFilename(result?.filename || `Recovery_Feedback_${safeId}.pdf`);
         setCombinedDownloadStatus('success');
       }
     } catch (e) {
@@ -360,38 +357,6 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
     }
   };
 
-  const handleDownloadForm = async () => {
-    if (formDownloading || !taskId) return;
-    setFormDownloading(true);
-    setFormDownloadStatus(null);
-    setFormDownloadError('');
-    try {
-      const res = await adminApiGet(`/admin/recovery-tasks/${encodeURIComponent(taskId)}/form-link`);
-      const url = res?.url;
-      if (!url || typeof url !== 'string') {
-        throw new Error('Missing download link');
-      }
-      await Linking.openURL(url);
-      setFormDownloadStatus('success');
-    } catch (e) {
-      if (e && (e.status === 401 || e.status === 403)) {
-        await SecureStore.deleteItemAsync('adminToken');
-        await SecureStore.deleteItemAsync('adminData');
-        navigation.reset({ index: 0, routes: [{ name: 'Entry' }] });
-        return;
-      }
-      console.warn('[AdminRecoveryStatus] PDF download failed:', e);
-      setFormDownloadStatus('error');
-      const reason = e?.message ? `: ${e.message}` : '. Please try again.';
-      setFormDownloadError(`Could not download the recovery form${reason}`);
-    } finally {
-      setFormDownloading(false);
-    }
-  };
-
-  const outcome = statusData?.outcome || null;
-  const recoveryForm = statusData?.recoveryForm || null;
-  const formAvailable = Boolean(statusData?.formAvailable && outcome === 'Met' && recoveryForm);
   const report = statusData?.report || {};
   const counts = statusData?.counts || {};
   const weeks = Array.isArray(statusData?.weeks) && statusData.weeks.length === 4
@@ -501,42 +466,14 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
             </TouchableOpacity>
             {combinedDownloadStatus === 'success' ? (
               <Text style={styles.downloadSuccessText}>
-                Combined Agent Feedback PDF ready.
+                {combinedSavedFilename
+                  ? `Saved to Downloads: ${combinedSavedFilename}`
+                  : 'Combined Agent Feedback PDF saved to Downloads.'}
               </Text>
             ) : combinedDownloadStatus === 'error' || combinedDownloadError ? (
               <Text style={styles.downloadErrorText}>{combinedDownloadError}</Text>
             ) : null}
           </View>
-
-          {formAvailable ? (
-            <View style={styles.downloadWrap}>
-              <TouchableOpacity
-                style={[styles.downloadBtn, formDownloading && styles.downloadBtnDisabled]}
-                onPress={handleDownloadForm}
-                disabled={formDownloading}
-                activeOpacity={0.8}
-              >
-                {formDownloading ? (
-                  <>
-                    <ActivityIndicator size="small" color="#FFFFFF" style={{ marginRight: 8 }} />
-                    <Text style={styles.downloadBtnText}>Downloading...</Text>
-                  </>
-                ) : (
-                  <>
-                    <Ionicons name="download" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
-                    <Text style={styles.downloadBtnText}>Download Form</Text>
-                  </>
-                )}
-              </TouchableOpacity>
-              {formDownloadStatus === 'success' ? (
-                <Text style={styles.downloadSuccessText}>
-                  Download started. Check your notifications or Downloads.
-                </Text>
-              ) : formDownloadStatus === 'error' || formDownloadError ? (
-                <Text style={styles.downloadErrorText}>{formDownloadError}</Text>
-              ) : null}
-            </View>
-          ) : null}
         </ScrollView>
       )}
     </View>
@@ -717,16 +654,6 @@ const styles = StyleSheet.create({
   downloadWrap: {
     marginTop: 8,
     marginBottom: 8,
-  },
-  downloadBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#2563EB',
-    borderRadius: 10,
-    minHeight: 42,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
   },
   combinedBtn: {
     flexDirection: 'row',

@@ -238,9 +238,11 @@ function buildXlsxWorkbook({
   const topLeftCell = `${colIndexToLetter(freezeCols)}${freezeRows + 1}`;
   const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <dimension ref="A1:${lastColLetter}${lastRowNum}"/>
   <sheetViews>
-    <sheetView workbookViewId="0">
+    <sheetView tabSelected="1" workbookViewId="0">
       <pane xSplit="${freezeCols}" ySplit="${freezeRows}" topLeftCell="${topLeftCell}" activePane="bottomRight" state="frozen"/>
+      <selection pane="bottomRight" activeCell="${topLeftCell}" sqref="${topLeftCell}"/>
     </sheetView>
   </sheetViews>
   <sheetFormatPr defaultRowHeight="20"/>
@@ -265,6 +267,9 @@ function buildXlsxWorkbook({
 
   const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <bookViews>
+    <workbookView xWindow="0" yWindow="0" windowWidth="28800" windowHeight="17640"/>
+  </bookViews>
   <sheets>
     <sheet name="${safeSheetName}" sheetId="1" r:id="rId1"/>
   </sheets>

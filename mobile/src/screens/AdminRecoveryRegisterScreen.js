@@ -10,18 +10,20 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as SecureStore from 'expo-secure-store';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { API_URL } from '../config';
-import { downloadAndShareAdminExport } from '../utils/pdfDownload';
+import { downloadAndSaveAdminExport } from '../utils/pdfDownload';
 
 export default function AdminRecoveryRegisterScreen({ navigation }) {
   const insets = useSafeAreaInsets();
   const [downloading, setDownloading] = useState(false);
   const [status, setStatus] = useState(null);
+  const [savedFilename, setSavedFilename] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
   const handleDownloadExcel = async () => {
     if (downloading) return;
     setDownloading(true);
     setStatus(null);
+    setSavedFilename('');
     setErrorMsg('');
     try {
       const [token, adminJson] = await Promise.all([
@@ -39,13 +41,11 @@ export default function AdminRecoveryRegisterScreen({ navigation }) {
         } catch (_) {}
       }
 
-      const result = await downloadAndShareAdminExport({
+      const result = await downloadAndSaveAdminExport({
         url: `${API_URL}/admin/recovery-register/export.xlsx`,
         defaultFilename: `Recovery_Register_${branchPart}.xlsx`,
         magicType: 'xlsx',
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        dialogTitle: 'EasyFin Recovery Register',
-        uti: 'org.openxmlformats.spreadsheetml.sheet',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         onAuthError: async () => {
           await SecureStore.deleteItemAsync('adminToken');
@@ -55,6 +55,7 @@ export default function AdminRecoveryRegisterScreen({ navigation }) {
       });
 
       if (!result?.authHandled) {
+        setSavedFilename(result?.filename || `Recovery_Register_${branchPart}.xlsx`);
         setStatus('success');
       }
     } catch (e) {
@@ -117,7 +118,9 @@ export default function AdminRecoveryRegisterScreen({ navigation }) {
 
           {status === 'success' ? (
             <Text style={styles.successText}>
-              Recovery Register Excel ready.
+              {savedFilename
+                ? `Saved to Downloads: ${savedFilename}`
+                : 'Recovery Register Excel saved to Downloads.'}
             </Text>
           ) : status === 'error' || errorMsg ? (
             <Text style={styles.errorText}>{errorMsg}</Text>
