@@ -24,6 +24,7 @@ function buildRegisterColumns() {
       { header: `Week ${w} \u2013 Assigned Date`, styleIndex: styleIdx, minWidth: 16, maxWidth: 22 },
       { header: `Week ${w} \u2013 Agent Name`, styleIndex: styleIdx, minWidth: 18, maxWidth: 28 },
       { header: `Week ${w} \u2013 Agent ID`, styleIndex: styleIdx, minWidth: 14, maxWidth: 20 },
+      { header: `Week ${w} \u2013 Assignment Status`, styleIndex: styleIdx, minWidth: 18, maxWidth: 24 },
       { header: `Week ${w} \u2013 Customer Outcome`, styleIndex: styleIdx, minWidth: 18, maxWidth: 24 },
       { header: `Week ${w} \u2013 Recovery Details`, styleIndex: styleIdx, minWidth: 28, maxWidth: 48 }
     );
@@ -95,14 +96,24 @@ function formatEntryRecoveryDetails(entry) {
   return lines.join('\n');
 }
 
+function formatAssignmentStatus(status) {
+  const normalized = String(status || '').trim().toLowerCase();
+  if (!normalized) return '';
+  if (normalized === 'assigned') return 'Not Yet Started';
+  if (normalized === 'in progress' || normalized === 'active') return 'Active / In Progress';
+  if (normalized === 'completed') return 'Completed';
+  return String(status).trim();
+}
+
 function buildWeekCells(weekNumber, weekAssignments, sessionsByAssignmentId, staffMap) {
   if (!weekAssignments || weekAssignments.length === 0) {
-    return ['', '', '', '', ''];
+    return ['', '', '', '', '', ''];
   }
 
   const assignedDates = [];
   const agentNames = [];
   const agentIds = [];
+  const assignmentStatuses = [];
   const outcomes = [];
   const detailBlocks = [];
 
@@ -111,24 +122,21 @@ function buildWeekCells(weekNumber, weekAssignments, sessionsByAssignmentId, sta
     assignedDates.push(formatDateIST(asg.createdAt) || '');
     agentNames.push(agentName || '');
     agentIds.push(employeeId || '');
+    assignmentStatuses.push(formatAssignmentStatus(asg.status));
 
     const rawSessions = sessionsByAssignmentId.get(String(asg._id)) || [];
     const submittedSessions = sortSessionsChronologically(
       dedupeSessions(rawSessions.filter(isSubmittedFeedbackSession))
     );
 
-    if (submittedSessions.length === 0) {
-      detailBlocks.push('Not submitted yet');
-    } else {
-      for (const sess of submittedSessions) {
-        const entry = extractFeedbackEntry(weekNumber, asg, sess, staffMap);
-        if (entry.customerOutcome) {
-          outcomes.push(entry.customerOutcome);
-        }
-        const detailsText = formatEntryRecoveryDetails(entry);
-        if (detailsText) {
-          detailBlocks.push(detailsText);
-        }
+    for (const sess of submittedSessions) {
+      const entry = extractFeedbackEntry(weekNumber, asg, sess, staffMap);
+      if (entry.customerOutcome) {
+        outcomes.push(entry.customerOutcome);
+      }
+      const detailsText = formatEntryRecoveryDetails(entry);
+      if (detailsText) {
+        detailBlocks.push(detailsText);
       }
     }
   }
@@ -137,6 +145,7 @@ function buildWeekCells(weekNumber, weekAssignments, sessionsByAssignmentId, sta
     assignedDates.filter(Boolean).join('\n'),
     agentNames.filter(Boolean).join('\n'),
     agentIds.filter(Boolean).join('\n'),
+    assignmentStatuses.filter(Boolean).join('\n'),
     outcomes.join('\n'),
     detailBlocks.join('\n---\n'),
   ];
@@ -247,5 +256,6 @@ async function buildRecoveryRegisterExcel(models) {
 module.exports = {
   buildRecoveryRegisterExcel,
   buildRegisterColumns,
+  formatAssignmentStatus,
   formatEntryRecoveryDetails,
 };

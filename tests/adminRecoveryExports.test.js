@@ -490,7 +490,7 @@ describe('Admin Recovery Exports (Combined PDF & Recovery Register Excel)', () =
     assert.equal(res.body.message, 'No submitted agent feedback available for this customer.');
   });
 
-  it('generates valid 22-column Recovery Register .xlsx for Branch 1 with accurate weekly mapping', async () => {
+  it('generates valid 26-column Recovery Register .xlsx for Branch 1 with accurate weekly mapping', async () => {
     const res = await invokeProtectedRoute(adminRecoveryExportsController.exportRecoveryRegisterExcel, {
       token: b1AdminToken,
     });
@@ -510,44 +510,126 @@ describe('Admin Recovery Exports (Combined PDF & Recovery Register Excel)', () =
 
     const sheetXml = zipEntries.get('xl/worksheets/sheet1.xml');
     assert.match(sheetXml, /xSplit="2" ySplit="1"/);
-    assert.match(sheetXml, /<autoFilter ref="A1:V2"\/>/);
+    assert.match(sheetXml, /<autoFilter ref="A1:Z2"\/>/);
 
     const rows = extractSheetRows(sheetXml);
     assert.equal(rows.length, 2, 'Header + 1 assigned customer (empty customer excluded)');
-    assert.equal(rows[0].length, 22, 'Header must have 22 columns');
-    assert.equal(rows[1].length, 22, 'Data row must have 22 columns');
+    assert.equal(rows[0].length, 26, 'Header must have 26 columns');
+    assert.equal(rows[1].length, 26, 'Data row must have 26 columns');
+
+    // Verify all 4 weekly groups have Assignment Status after Agent ID and before Customer Outcome
+    for (let w = 1; w <= 4; w += 1) {
+      const base = 2 + (w - 1) * 6;
+      assert.equal(rows[0][base + 2], `Week ${w} \u2013 Agent ID`);
+      assert.equal(rows[0][base + 3], `Week ${w} \u2013 Assignment Status`);
+      assert.equal(rows[0][base + 4], `Week ${w} \u2013 Customer Outcome`);
+    }
 
     assert.equal(rows[1][0], 'Ramesh Kumar');
     assert.equal(rows[1][1], 'LN-B1-001');
 
-    // Week 1 (cols 2..6)
+    // Week 1 (cols 2..7)
     assert.equal(rows[1][3], 'Agent Alpha');
     assert.equal(rows[1][4], 'EMP101');
-    assert.equal(rows[1][5], 'Customer Met');
-    assert.match(rows[1][6], /Partially Paid/);
-    assert.match(rows[1][6], /₹1,500/);
-    assert.match(rows[1][6], /Promised Amount: ₹2,500/);
+    assert.equal(rows[1][5], 'Completed');
+    assert.equal(rows[1][6], 'Customer Met');
+    assert.match(rows[1][7], /Partially Paid/);
+    assert.match(rows[1][7], /₹1,500/);
+    assert.match(rows[1][7], /Promised Amount: ₹2,500/);
 
-    // Week 2 (cols 7..11) - assigned, not submitted yet
-    assert.equal(rows[1][8], 'Agent Beta');
-    assert.equal(rows[1][9], 'EMP102');
-    assert.equal(rows[1][10], '');
-    assert.equal(rows[1][11], 'Not submitted yet');
+    // Week 2 (cols 8..13) - assigned, not submitted yet
+    assert.equal(rows[1][9], 'Agent Beta');
+    assert.equal(rows[1][10], 'EMP102');
+    assert.equal(rows[1][11], 'Not Yet Started');
+    assert.equal(rows[1][12], '');
+    assert.equal(rows[1][13], '');
 
-    // Week 3 (cols 12..16) - both forms preserved
-    assert.match(rows[1][16], /Money Not Paid/);
-    assert.match(rows[1][16], /Follow-up Date: Not given by the customer\./);
-    assert.match(rows[1][16], /Fully Paid/);
-    assert.match(rows[1][16], /Amount Paid: ₹2,500/);
+    // Week 3 (cols 14..19) - both forms preserved
+    assert.equal(rows[1][17], 'Completed');
+    assert.match(rows[1][19], /Money Not Paid/);
+    assert.match(rows[1][19], /Follow-up Date: Not given by the customer\./);
+    assert.match(rows[1][19], /Fully Paid/);
+    assert.match(rows[1][19], /Amount Paid: ₹2,500/);
 
-    // Week 4 (cols 17..21) - legacy mapped & Customer Not Met
-    assert.equal(rows[1][18], 'Agent Alpha');
-    assert.equal(rows[1][20], 'Customer Not Met');
-    assert.match(rows[1][21], /28 Apr 2026/);
+    // Week 4 (cols 20..25) - legacy mapped & Customer Not Met
+    assert.equal(rows[1][21], 'Agent Alpha');
+    assert.equal(rows[1][23], 'Completed');
+    assert.equal(rows[1][24], 'Customer Not Met');
+    assert.match(rows[1][25], /28 Apr 2026/);
 
     // No agent phone numbers or Branch 2 records
     assert.doesNotMatch(sheetXml, /9990001111/);
     assert.doesNotMatch(sheetXml, /Suresh B2/);
+  });
+
+  it('maps Assignment Status case-insensitively and leaves unassigned weeks completely blank', async () => {
+    const loanAId = new mongoose.Types.ObjectId();
+    const staffId = new mongoose.Types.ObjectId();
+    const mockModels = createMockBranchModels({
+      staff: [{ _id: staffId, name: 'Agent Status', employeeId: 'EMP500' }],
+      loans: [{ _id: loanAId, name: 'Status Test Customer', memberId: 'LN-STAT-01' }],
+      assignments: [
+        {
+          _id: new mongoose.Types.ObjectId(),
+          loanRef: loanAId,
+          staffId,
+          staffName: 'Agent Status',
+          employeeId: 'EMP500',
+          weekNumber: 1,
+          status: 'assigned',
+          createdAt: new Date('2026-04-01T09:00:00Z'),
+        },
+        {
+          _id: new mongoose.Types.ObjectId(),
+          loanRef: loanAId,
+          staffId,
+          staffName: 'Agent Status',
+          employeeId: 'EMP500',
+          weekNumber: 2,
+          status: 'in progress',
+          createdAt: new Date('2026-04-08T09:00:00Z'),
+        },
+        {
+          _id: new mongoose.Types.ObjectId(),
+          loanRef: loanAId,
+          staffId,
+          staffName: 'Agent Status',
+          employeeId: 'EMP500',
+          weekNumber: 3,
+          status: 'ACTIVE',
+          createdAt: new Date('2026-04-15T09:00:00Z'),
+        },
+        // Week 4 intentionally unassigned
+      ],
+      sessions: [],
+    });
+
+    const xlsxBuf = await buildRecoveryRegisterExcel(mockModels);
+    assert.equal(xlsxBuf.slice(0, 4).toString('hex'), '504b0304');
+    const sheetXml = parseZipEntries(xlsxBuf).get('xl/worksheets/sheet1.xml');
+    const rows = extractSheetRows(sheetXml);
+
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].length, 26);
+    assert.equal(rows[1].length, 26);
+
+    // Week 1: assigned -> Not Yet Started, outcome/details blank
+    assert.equal(rows[1][5], 'Not Yet Started');
+    assert.equal(rows[1][6], '');
+    assert.equal(rows[1][7], '');
+
+    // Week 2: in progress -> Active / In Progress
+    assert.equal(rows[1][11], 'Active / In Progress');
+    assert.equal(rows[1][12], '');
+    assert.equal(rows[1][13], '');
+
+    // Week 3: ACTIVE -> Active / In Progress
+    assert.equal(rows[1][17], 'Active / In Progress');
+    assert.equal(rows[1][18], '');
+    assert.equal(rows[1][19], '');
+
+    // Week 4 (cols 20..25): unassigned -> all 6 columns blank
+    assert.deepEqual(rows[1].slice(20, 26), ['', '', '', '', '', '']);
   });
 
   it('enforces strict Branch 1 / Branch 2 isolation and Admin-only authorization', async () => {
@@ -567,6 +649,10 @@ describe('Admin Recovery Exports (Combined PDF & Recovery Register Excel)', () =
     const b2Sheet = parseZipEntries(b2Excel.body).get('xl/worksheets/sheet1.xml');
     assert.match(b2Sheet, /Suresh B2/);
     assert.doesNotMatch(b2Sheet, /Ramesh Kumar/);
+    const b2Rows = extractSheetRows(b2Sheet);
+    assert.equal(b2Rows[0].length, 26);
+    assert.equal(b2Rows[1][5], 'Completed');
+    assert.deepEqual(b2Rows[1].slice(8, 26), Array(18).fill(''));
 
     // Staff token rejected (403)
     const staffPdf = await invokeProtectedRoute(adminRecoveryExportsController.downloadCombinedFeedbackPdf, {
@@ -611,9 +697,10 @@ describe('Admin Recovery Exports (Combined PDF & Recovery Register Excel)', () =
 
     assert.equal(res.status, 200);
     const rows = extractSheetRows(parseZipEntries(res.body).get('xl/worksheets/sheet1.xml'));
-    assert.equal(rows[1][10], 'Customer Met');
-    assert.match(rows[1][11], /Fully Paid/);
-    assert.match(rows[1][11], /₹1,000/);
+    assert.equal(rows[1][11], 'Not Yet Started');
+    assert.equal(rows[1][12], 'Customer Met');
+    assert.match(rows[1][13], /Fully Paid/);
+    assert.match(rows[1][13], /₹1,000/);
 
     const uploadsAfter = fs.existsSync(path.join(process.cwd(), 'uploads'))
       ? fs.readdirSync(path.join(process.cwd(), 'uploads')).length
