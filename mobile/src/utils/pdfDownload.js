@@ -115,3 +115,109 @@ export async function downloadAndShareRecoveryPdf({
     throw err;
   }
 }
+
+function extractFilenameFromHeaders(headers) {
+  const disposition = getHeaderCaseInsensitive(headers, 'Content-Disposition');
+  if (!disposition) return null;
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  if (match && match[1]) {
+    const cleaned = match[1].replace(/[^A-Za-z0-9._-]/g, '');
+    return cleaned || null;
+  }
+  return null;
+}
+
+/**
+ * Download an admin export (PDF or XLSX) using Bearer authentication,
+ * verify its magic bytes, and share/save it via Sharing.shareAsync.
+ */
+export async function downloadAndShareAdminExport({
+  url,
+  defaultFilename,
+  magicType = 'pdf',
+  mimeType = 'application/pdf',
+  dialogTitle = 'EasyFin Export',
+  uti = 'com.adobe.pdf',
+  headers,
+  onAuthError,
+}) {
+  const sharingAvailable = await Sharing.isAvailableAsync();
+  if (!sharingAvailable) {
+    throw new Error('Sharing is not available on this device.');
+  }
+
+  const ts = Date.now();
+  const safeDefault = String(defaultFilename || 'export').replace(/[^A-Za-z0-9._-]/g, '') || 'export';
+  const tempFile = new File(Paths.cache, `tmp_${ts}_${safeDefault}`);
+  let finalFile = null;
+
+  try {
+    const result = await downloadAsync(url, tempFile.uri, headers ? { headers } : {});
+
+    if (onAuthError && (result.status === 401 || result.status === 403)) {
+      deleteTempFileQuietly(tempFile);
+      await onAuthError(result.status);
+      return { authHandled: true };
+    }
+
+    if (result.status !== 200) {
+      let errMsg = `Server returned ${result.status}`;
+      try {
+        const bodyText = await tempFile.text();
+        const parsed = JSON.parse(bodyText);
+        if (parsed && typeof parsed.message === 'string' && parsed.message.trim()) {
+          errMsg = parsed.message.trim();
+        }
+      } catch (_) {}
+      throw new Error(errMsg);
+    }
+
+    const bytes = await tempFile.bytes();
+    const isPdf =
+      magicType === 'pdf' &&
+      bytes &&
+      bytes.length >= 4 &&
+      bytes[0] === 0x25 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x44 &&
+      bytes[3] === 0x46;
+
+    const isXlsx =
+      magicType === 'xlsx' &&
+      bytes &&
+      bytes.length >= 4 &&
+      bytes[0] === 0x50 &&
+      bytes[1] === 0x4b &&
+      bytes[2] === 0x03 &&
+      bytes[3] === 0x04;
+
+    if (!isPdf && !isXlsx) {
+      throw new Error(
+        magicType === 'xlsx'
+          ? 'The downloaded file was not a valid Excel workbook.'
+          : 'The downloaded file was not a valid PDF.'
+      );
+    }
+
+    const headerFilename = extractFilenameFromHeaders(result.headers);
+    const resolvedFilename = headerFilename || safeDefault;
+    const targetFile = new File(Paths.cache, resolvedFilename);
+    deleteTempFileQuietly(targetFile);
+    tempFile.move(targetFile);
+    finalFile = targetFile;
+
+    await Sharing.shareAsync(finalFile.uri, {
+      mimeType,
+      dialogTitle,
+      UTI: uti,
+    });
+
+    return { authHandled: false, uri: finalFile.uri, filename: resolvedFilename };
+  } catch (err) {
+    deleteTempFileQuietly(tempFile);
+    if (finalFile && !err?.message?.includes('Sharing')) {
+      deleteTempFileQuietly(finalFile);
+    }
+    throw err;
+  }
+}

@@ -7,6 +7,7 @@ import AdminLoginScreen from './src/screens/AdminLoginScreen';
 import AdminDashboardScreen from './src/screens/AdminDashboardScreen';
 import AdminRecoveryTasksScreen from './src/screens/AdminRecoveryTasksScreen';
 import AdminRecoveryStatusScreen from './src/screens/AdminRecoveryStatusScreen';
+import AdminRecoveryRegisterScreen from './src/screens/AdminRecoveryRegisterScreen';
 import AdminLoanDetailsScreen from './src/screens/AdminLoanDetailsScreen';
 import AdminCustomerDetailsScreen from './src/screens/AdminCustomerDetailsScreen';
 import AdminAssignTasksScreen from './src/screens/AdminAssignTasksScreen';
@@ -59,6 +60,11 @@ export default function App() {
           <Stack.Screen
             name="AdminRecoveryStatus"
             component={AdminRecoveryStatusScreen}
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="AdminRecoveryRegister"
+            component={AdminRecoveryRegisterScreen}
             options={{ headerShown: false }}
           />
           <Stack.Screen

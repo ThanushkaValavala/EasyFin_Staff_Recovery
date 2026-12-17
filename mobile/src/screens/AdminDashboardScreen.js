@@ -3,7 +3,7 @@ import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as SecureStore from 'expo-secure-store';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { adminApiGet } from '../api';
@@ -164,6 +164,24 @@ export default function AdminDashboardScreen({ navigation }) {
               ) : null}
             </View>
             <Text style={styles.cardSub}>Track overdue, today & weekly follow-ups</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color="#64748B" />
+        </View>
+      </TouchableOpacity>
+
+      {/* Card 5: Recovery Register */}
+      <TouchableOpacity
+        style={styles.card}
+        onPress={() => navigation.navigate('AdminRecoveryRegister')}
+        activeOpacity={0.85}
+      >
+        <View style={styles.cardHeader}>
+          <View style={[styles.iconBg, { backgroundColor: '#F0FDF4' }]}>
+            <MaterialCommunityIcons name="file-excel-outline" size={26} color="#15803D" />
+          </View>
+          <View style={styles.cardBody}>
+            <Text style={styles.cardTitle}>Recovery Register</Text>
+            <Text style={styles.cardSub}>Download branch recovery register Excel</Text>
           </View>
           <Ionicons name="chevron-forward" size={20} color="#64748B" />
         </View>

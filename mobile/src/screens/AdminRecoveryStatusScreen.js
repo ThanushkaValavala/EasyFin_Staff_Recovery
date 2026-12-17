@@ -13,6 +13,8 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as SecureStore from 'expo-secure-store';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { adminApiGet } from '../api';
+import { API_URL } from '../config';
+import { downloadAndShareAdminExport } from '../utils/pdfDownload';
 import { formatRs, formatShortDate } from '../utils/recoveryForm';
 
 function formatINR(value) {
@@ -276,6 +278,9 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
   const [formDownloading, setFormDownloading] = useState(false);
   const [formDownloadStatus, setFormDownloadStatus] = useState(null);
   const [formDownloadError, setFormDownloadError] = useState('');
+  const [combinedDownloading, setCombinedDownloading] = useState(false);
+  const [combinedDownloadStatus, setCombinedDownloadStatus] = useState(null);
+  const [combinedDownloadError, setCombinedDownloadError] = useState('');
 
   const loadStatus = useCallback(async () => {
     if (!taskId) {
@@ -313,6 +318,46 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
   const handleRetry = () => {
     setLoading(true);
     loadStatus();
+  };
+
+  const handleDownloadCombinedFeedback = async () => {
+    if (combinedDownloading || !taskId) return;
+    setCombinedDownloading(true);
+    setCombinedDownloadStatus(null);
+    setCombinedDownloadError('');
+    try {
+      const token = await SecureStore.getItemAsync('adminToken');
+      const memberIdPart = route?.params?.memberId ? String(route.params.memberId) : String(taskId);
+      const safeId = memberIdPart.replace(/[^A-Za-z0-9_-]/g, '') || String(taskId);
+      const result = await downloadAndShareAdminExport({
+        url: `${API_URL}/admin/recovery-tasks/${encodeURIComponent(taskId)}/combined-feedback.pdf`,
+        defaultFilename: `Recovery_Feedback_${safeId}.pdf`,
+        magicType: 'pdf',
+        mimeType: 'application/pdf',
+        dialogTitle: 'Combined Agent Feedback PDF',
+        uti: 'com.adobe.pdf',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        onAuthError: async () => {
+          await SecureStore.deleteItemAsync('adminToken');
+          await SecureStore.deleteItemAsync('adminData');
+          navigation.reset({ index: 0, routes: [{ name: 'Entry' }] });
+        },
+      });
+      if (!result?.authHandled) {
+        setCombinedDownloadStatus('success');
+      }
+    } catch (e) {
+      console.warn('[AdminRecoveryStatus] Combined feedback PDF download failed:', e);
+      setCombinedDownloadStatus('error');
+      const msg = e?.message || 'Could not download combined agent feedback PDF.';
+      setCombinedDownloadError(
+        msg === 'Network request failed'
+          ? 'Unable to reach the server. Please check your connection and try again.'
+          : msg
+      );
+    } finally {
+      setCombinedDownloading(false);
+    }
   };
 
   const handleDownloadForm = async () => {
@@ -434,6 +479,34 @@ export default function AdminRecoveryStatusScreen({ navigation, route }) {
               </View>
             </View>
           ) : null}
+
+          <View style={styles.downloadWrap}>
+            <TouchableOpacity
+              style={[styles.combinedBtn, combinedDownloading && styles.downloadBtnDisabled]}
+              onPress={handleDownloadCombinedFeedback}
+              disabled={combinedDownloading}
+              activeOpacity={0.8}
+            >
+              {combinedDownloading ? (
+                <>
+                  <ActivityIndicator size="small" color="#FFFFFF" style={{ marginRight: 8 }} />
+                  <Text style={styles.downloadBtnText}>Generating PDF...</Text>
+                </>
+              ) : (
+                <>
+                  <Ionicons name="document-text-outline" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+                  <Text style={styles.downloadBtnText}>Combined Agent Feedback – Download PDF</Text>
+                </>
+              )}
+            </TouchableOpacity>
+            {combinedDownloadStatus === 'success' ? (
+              <Text style={styles.downloadSuccessText}>
+                Combined Agent Feedback PDF ready.
+              </Text>
+            ) : combinedDownloadStatus === 'error' || combinedDownloadError ? (
+              <Text style={styles.downloadErrorText}>{combinedDownloadError}</Text>
+            ) : null}
+          </View>
 
           {formAvailable ? (
             <View style={styles.downloadWrap}>
@@ -652,6 +725,16 @@ const styles = StyleSheet.create({
     backgroundColor: '#2563EB',
     borderRadius: 10,
     minHeight: 42,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+  },
+  combinedBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#15803D',
+    borderRadius: 10,
+    minHeight: 44,
     paddingVertical: 10,
     paddingHorizontal: 14,
   },

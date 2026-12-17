@@ -6,6 +6,7 @@ const adminRecoveryTasksController = require('../controllers/adminRecoveryTasksC
 const adminAssignTasksController = require('../controllers/adminAssignTasksController');
 const adminReportsController = require('../controllers/adminReportsController');
 const adminFollowUpsController = require('../controllers/adminFollowUpsController');
+const adminRecoveryExportsController = require('../controllers/adminRecoveryExportsController');
 const { adminProtect } = require('../middleware/authMiddleware');
 
 router.post('/auth/login', adminAuthController.login);
@@ -17,7 +18,9 @@ router.get('/recovery-tasks', adminProtect, adminRecoveryTasksController.listRec
 router.get('/recovery-tasks/:id/status', adminProtect, adminRecoveryTasksController.getRecoveryTaskStatus);
 router.get('/recovery-tasks/:id/form-link', adminProtect, adminRecoveryTasksController.createRecoveryTaskFormLink);
 router.get('/recovery-tasks/:id/form-pdf', adminProtect, adminRecoveryTasksController.downloadRecoveryTaskFormPdf);
+router.get('/recovery-tasks/:id/combined-feedback.pdf', adminProtect, adminRecoveryExportsController.downloadCombinedFeedbackPdf);
 router.get('/recovery-tasks/:id', adminProtect, adminRecoveryTasksController.getRecoveryTaskById);
+router.get('/recovery-register/export.xlsx', adminProtect, adminRecoveryExportsController.exportRecoveryRegisterExcel);
 
 router.get('/assign-tasks/customers', adminProtect, adminAssignTasksController.listAssignCustomers);
 router.get('/assign-tasks/history', adminProtect, adminAssignTasksController.listAllAssignHistory);
