@@ -58,10 +58,20 @@ function formatDate(value) {
   return `${day} ${month} ${year}`;
 }
 
-function DetailRow({ label, value, isLast = false, emphasize = false }) {
+function DetailRow({ label, value, icon = null, isLast = false, emphasize = false }) {
   return (
     <View style={[styles.row, !isLast && styles.rowBorder]}>
-      <Text style={styles.rowLabel}>{label}</Text>
+      <View style={styles.rowLabelWrap}>
+        {icon ? (
+          <Ionicons
+            name={icon}
+            size={16}
+            color={emphasize ? '#DC2626' : '#64748B'}
+            style={styles.rowIcon}
+          />
+        ) : null}
+        <Text style={[styles.rowLabel, emphasize && styles.rowLabelEmphasize]}>{label}</Text>
+      </View>
       <Text style={[styles.rowValue, emphasize && styles.rowValueEmphasize]}>{value}</Text>
     </View>
   );
@@ -74,6 +84,8 @@ export default function StaffAdminTaskDetailsScreen({ navigation, route }) {
 
   const [assignment, setAssignment] = useState(null);
   const [loan, setLoan] = useState(null);
+  const [amountPaid, setAmountPaid] = useState(null);
+  const [totalPending, setTotalPending] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
@@ -90,6 +102,8 @@ export default function StaffAdminTaskDetailsScreen({ navigation, route }) {
       const res = await apiGet(`/tasks/admin/${assignmentId}`);
       setAssignment(res?.assignment || null);
       setLoan(res?.loan || null);
+      setAmountPaid(res?.amountPaid ?? 0);
+      setTotalPending(res?.totalPending ?? null);
     } catch (e) {
       setError(
         e.isNetworkError || e.message === 'Network request failed'
@@ -188,23 +202,11 @@ export default function StaffAdminTaskDetailsScreen({ navigation, route }) {
         {
           title: 'Pending Details',
           rows: [
-            { label: 'Pending EMI Count', value: formatNumber(loan.pendingEMICount) },
-            { label: 'Pending EMI', value: formatINR(loan.pendingEMI) },
-            { label: 'Approx. Pending Fine', value: formatINR(loan.approxPendingFine) },
-            { label: 'Approx. Pending Risk', value: formatINR(loan.approxPendingRisk) },
-            { label: 'Total Pending', value: formatINR(loan.totalPending), emphasize: true },
-          ],
-        },
-        {
-          title: 'Payment & Collection',
-          rows: [
-            { label: 'Latest Collection Date', value: formatDate(loan.latestCollectionDate) },
-            { label: 'Last Payment Amount', value: formatINR(loan.lastPaymentAmount) },
-            { label: 'Payment Amount', value: formatINR(loan.paymentAmount) },
-            { label: 'Payment EMI', value: formatINR(loan.paymentEMI) },
-            { label: 'Fine', value: formatINR(loan.fine) },
-            { label: 'Payment Date', value: formatDate(loan.paymentDate) },
-            { label: 'Remarks', value: formatText(loan.remarks) },
+            { label: 'Pending EMI Count', value: formatNumber(loan.pendingEMICount), icon: 'layers-outline' },
+            { label: 'Pending EMI Amount', value: formatINR(loan.pendingEMI), icon: 'cash-outline' },
+            { label: 'Approximate Pending Fine', value: formatINR(loan.approxPendingFine), icon: 'alert-circle-outline' },
+            { label: 'Amount Paid', value: formatINR(amountPaid), icon: 'checkmark-circle-outline' },
+            { label: 'Total EMI Amount Pending', value: formatINR(totalPending), icon: 'wallet-outline', emphasize: true },
           ],
         },
       ]
@@ -251,6 +253,7 @@ export default function StaffAdminTaskDetailsScreen({ navigation, route }) {
                     key={row.label}
                     label={row.label}
                     value={row.value}
+                    icon={row.icon}
                     emphasize={row.emphasize}
                     isLast={idx === section.rows.length - 1}
                   />
@@ -391,11 +394,23 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#F1F5F9',
   },
-  rowLabel: {
+  rowLabelWrap: {
     flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  rowIcon: {
+    marginRight: 6,
+  },
+  rowLabel: {
+    flexShrink: 1,
     fontSize: 13,
     color: '#64748B',
     fontWeight: '500',
+  },
+  rowLabelEmphasize: {
+    color: '#0F172A',
+    fontWeight: '700',
   },
   rowValue: {
     flex: 1.2,

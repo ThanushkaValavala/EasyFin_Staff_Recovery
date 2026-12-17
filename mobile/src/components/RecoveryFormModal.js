@@ -39,6 +39,7 @@ export default function RecoveryFormModal({
   const focusedInputRef = useRef(null);
   const amountPaidInputRef = useRef(null);
   const promisedAmountInputRef = useRef(null);
+  const lastAutoFilledAmountRef = useRef('');
 
   const isBusy = Boolean(submitting || localSubmitting);
 
@@ -59,6 +60,7 @@ export default function RecoveryFormModal({
     } else {
       focusedInputRef.current = null;
       scrollYRef.current = 0;
+      lastAutoFilledAmountRef.current = '';
       setLocalSubmitting(false);
     }
   }, [visible]);
@@ -83,6 +85,9 @@ export default function RecoveryFormModal({
   };
 
   const updateField = (field, value) => {
+    if (field === 'amountPaid' && value !== lastAutoFilledAmountRef.current) {
+      lastAutoFilledAmountRef.current = '';
+    }
     const next = { ...draft, [field]: value };
     onChangeDraft(next);
     if (errors[field]) {
@@ -96,6 +101,7 @@ export default function RecoveryFormModal({
 
   const handleSelectDidPay = (val) => {
     if (draft.didPay === val) return;
+    lastAutoFilledAmountRef.current = '';
     const next = {
       didPay: val,
       paymentType: null,
@@ -112,9 +118,39 @@ export default function RecoveryFormModal({
 
   const handleSelectPaymentType = (type) => {
     if (draft.paymentType === type) return;
+    const rawOutstanding = visitStats?.outstandingAmount;
+    const hasPositiveOutstanding =
+      typeof rawOutstanding === 'number' &&
+      Number.isFinite(rawOutstanding) &&
+      rawOutstanding > 0;
+    const autoFillValue = hasPositiveOutstanding ? String(rawOutstanding) : '';
+
+    let nextAmountPaid = draft.amountPaid;
+    if (type === 'FULL') {
+      if (hasPositiveOutstanding) {
+        nextAmountPaid = autoFillValue;
+        lastAutoFilledAmountRef.current = autoFillValue;
+      } else if (
+        lastAutoFilledAmountRef.current &&
+        draft.amountPaid === lastAutoFilledAmountRef.current
+      ) {
+        nextAmountPaid = '';
+        lastAutoFilledAmountRef.current = '';
+      }
+    } else if (type === 'PARTIAL') {
+      if (
+        lastAutoFilledAmountRef.current &&
+        draft.amountPaid === lastAutoFilledAmountRef.current
+      ) {
+        nextAmountPaid = '';
+      }
+      lastAutoFilledAmountRef.current = '';
+    }
+
     const next = {
       ...draft,
       paymentType: type,
+      amountPaid: nextAmountPaid,
       ...(type === 'FULL'
         ? { promisedPaymentDate: '', promisedAmount: '' }
         : {}),
@@ -125,6 +161,9 @@ export default function RecoveryFormModal({
       const copy = { ...prev };
       delete copy.paymentType;
       if (type === 'FULL') {
+        if (hasPositiveOutstanding) {
+          delete copy.amountPaid;
+        }
         delete copy.promisedPaymentDate;
         delete copy.promisedAmount;
       }

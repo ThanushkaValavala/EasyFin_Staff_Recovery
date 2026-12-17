@@ -20,16 +20,26 @@ exports.getCustomerVisitStats = async (req, res) => {
       });
     }
 
-    const { timesAssigned, timesMet, location, personsToVisit } =
-      await getCustomerVisitDetails(req.models, customerId);
+    const excludeSessionId =
+      req.query && typeof req.query.excludeSessionId === 'string' && req.query.excludeSessionId.trim()
+        ? req.query.excludeSessionId.trim()
+        : undefined;
 
-    return res.status(200).json({
+    const { timesAssigned, timesMet, location, personsToVisit, outstandingAmount } =
+      await getCustomerVisitDetails(req.models, customerId, excludeSessionId);
+
+    const payload = {
       success: true,
       timesAssigned,
       timesMet,
       location,
       personsToVisit,
-    });
+    };
+    if (outstandingAmount !== null && outstandingAmount !== undefined) {
+      payload.outstandingAmount = outstandingAmount;
+    }
+
+    return res.status(200).json(payload);
   } catch (err) {
     console.error('[visitStats] getCustomerVisitStats error:', err.message);
     return res.status(500).json({

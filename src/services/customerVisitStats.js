@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { computeLoanOutstanding } = require('./loanOutstanding');
 
 function isValidObjectId(val) {
   return Boolean(val && /^[0-9a-fA-F]{24}$/.test(String(val)) && mongoose.Types.ObjectId.isValid(String(val)));
@@ -25,13 +26,17 @@ async function resolveCustomerContext(models, customerId) {
 
   let location = null;
   const personsToVisit = null;
+  let adminLoan = null;
 
   if (AdminCustomerLoan && raw) {
     const loanQuery = isValidObjectId(raw)
       ? { $or: [{ _id: new mongoose.Types.ObjectId(raw) }, { memberId: raw }] }
       : { memberId: raw };
-    const loan = await AdminCustomerLoan.findOne(loanQuery).select('_id memberId location').lean();
+    const loan = await AdminCustomerLoan.findOne(loanQuery)
+      .select('_id memberId location pendingEMI approxPendingFine')
+      .lean();
     if (loan) {
+      adminLoan = loan;
       loanIds.push(loan._id);
       if (loan.memberId) refIds.add(String(loan.memberId).trim());
       if (loan.location && String(loan.location).trim()) {
@@ -60,6 +65,7 @@ async function resolveCustomerContext(models, customerId) {
     refIdList: Array.from(refIds).filter(Boolean),
     objectIds,
     loanIds,
+    adminLoan,
     location,
     personsToVisit,
   };
@@ -100,14 +106,28 @@ async function countDistinctSessions(RecoverySession, custOr, customerMet, exclu
 
 async function getCustomerVisitDetails(models, customerId, excludeSessionId) {
   if (!models) {
-    return { timesAssigned: 0, timesMet: 0, timesNotVisited: 0, location: null, personsToVisit: null };
+    return {
+      timesAssigned: 0,
+      timesMet: 0,
+      timesNotVisited: 0,
+      location: null,
+      personsToVisit: null,
+      outstandingAmount: null,
+    };
   }
 
   const { RecoverySession, AdminTaskAssignment, Assignment } = models;
   const ctx = await resolveCustomerContext(models, customerId);
 
   if (!ctx.raw) {
-    return { timesAssigned: 0, timesMet: 0, timesNotVisited: 0, location: null, personsToVisit: null };
+    return {
+      timesAssigned: 0,
+      timesMet: 0,
+      timesNotVisited: 0,
+      location: null,
+      personsToVisit: null,
+      outstandingAmount: null,
+    };
   }
 
   // 1. timesAssigned: count assignment records for this customer
@@ -153,12 +173,19 @@ async function getCustomerVisitDetails(models, customerId, excludeSessionId) {
     }
   }
 
+  let outstandingAmount = null;
+  if (ctx.adminLoan) {
+    const out = await computeLoanOutstanding(models, ctx.adminLoan, { excludeSessionId });
+    outstandingAmount = out.outstandingAmount;
+  }
+
   return {
     timesAssigned,
     timesMet,
     timesNotVisited,
     location: ctx.location,
     personsToVisit: ctx.personsToVisit,
+    outstandingAmount,
   };
 }
 

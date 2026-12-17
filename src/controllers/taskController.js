@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const { v4: uuidv4 } = require('uuid');
 const { getSignedUrl } = require('../services/storage');
+const { computeLoanOutstanding } = require('../services/loanOutstanding');
 
 const VOICE_BUCKET = process.env.SUPABASE_VOICE_BUCKET || 'voice-notes';
 const STALE_LOCK_TIMEOUT_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -1264,6 +1265,8 @@ exports.getAdminTaskDetail = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Loan record not found.' });
     }
 
+    const { amountPaid, outstandingAmount } = await computeLoanOutstanding(req.models, loan);
+
     return res.status(200).json({
       success: true,
       assignment: {
@@ -1272,6 +1275,8 @@ exports.getAdminTaskDetail = async (req, res) => {
         employeeId: assignment.employeeId || '',
       },
       loan,
+      amountPaid,
+      totalPending: outstandingAmount,
     });
   } catch (error) {
     console.error('getAdminTaskDetail error:', error);

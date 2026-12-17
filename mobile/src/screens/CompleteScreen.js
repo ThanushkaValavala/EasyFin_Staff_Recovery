@@ -648,13 +648,20 @@ export default function CompleteScreen({ route, navigation }) {
       return;
     }
     setVisitStatsLoading(true);
-    apiGet(`/recovery/customers/${encodeURIComponent(effectiveCustomerId)}/visit-stats`)
+    const statsUrl = sessionId
+      ? `/recovery/customers/${encodeURIComponent(effectiveCustomerId)}/visit-stats?excludeSessionId=${encodeURIComponent(sessionId)}`
+      : `/recovery/customers/${encodeURIComponent(effectiveCustomerId)}/visit-stats`;
+    apiGet(statsUrl)
       .then((res) => {
         if (!active) return;
         if (res && res.success) {
           setVisitStats({
             timesAssigned: res.timesAssigned,
             timesMet: res.timesMet,
+            outstandingAmount:
+              typeof res.outstandingAmount === 'number' && Number.isFinite(res.outstandingAmount)
+                ? res.outstandingAmount
+                : null,
           });
         } else {
           setVisitStats(null);
@@ -667,7 +674,7 @@ export default function CompleteScreen({ route, navigation }) {
         if (active) setVisitStatsLoading(false);
       });
     return () => { active = false; };
-  }, [effectiveCustomerId]);
+  }, [effectiveCustomerId, sessionId]);
 
   useEffect(
     () =>
