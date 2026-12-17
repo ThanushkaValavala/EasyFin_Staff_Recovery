@@ -3,6 +3,40 @@ const mongoose = require('mongoose');
 const { buildFormPdf, resolveVisitCountsForPdf } = require('../services/formPdf');
 const { getPublicBaseUrl, FORM_DOWNLOAD_TTL_SECONDS } = require('./formPdfController');
 const { getCustomerVisitDetails } = require('../services/customerVisitStats');
+const { parseDateKey } = require('../utils/adminReportsHelper');
+
+function resolveNotPaidFollowUp(followUpMentioned, rawDate) {
+  if (followUpMentioned !== true) {
+    return { followUpDate: null, followUpGiven: false };
+  }
+  if (rawDate === null || rawDate === undefined) {
+    return { followUpDate: null, followUpGiven: false };
+  }
+  if (rawDate instanceof Date) {
+    if (Number.isNaN(rawDate.getTime())) {
+      return { followUpDate: null, followUpGiven: false };
+    }
+    return { followUpDate: rawDate.toISOString(), followUpGiven: true };
+  }
+  if (typeof rawDate !== 'string') {
+    return { followUpDate: null, followUpGiven: false };
+  }
+  const trimmed = rawDate.trim();
+  if (!trimmed) {
+    return { followUpDate: null, followUpGiven: false };
+  }
+  const parsedKey = parseDateKey(trimmed);
+  if (parsedKey) {
+    return { followUpDate: parsedKey.dateKey, followUpGiven: true };
+  }
+  if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) {
+    const d = new Date(trimmed);
+    if (!Number.isNaN(d.getTime())) {
+      return { followUpDate: trimmed, followUpGiven: true };
+    }
+  }
+  return { followUpDate: null, followUpGiven: false };
+}
 
 /**
  * GET /api/v1/admin/recovery-tasks
@@ -125,6 +159,7 @@ function extractWeekDetails(assignment, staffMap, session, activeSession) {
   let paymentStatus = null;
   let amountPaid = null;
   let customerFollowUpDate = null;
+  let followUpGiven = false;
   let agentFollowUpDate = null;
   let promisedAmount = null;
   let remarks = null;
@@ -154,19 +189,18 @@ function extractWeekDetails(assignment, staffMap, session, activeSession) {
           const rawCustDate = rf.promisedPaymentDate || rf.followUpDate || '';
           if (typeof rawCustDate === 'string' && rawCustDate.trim()) {
             customerFollowUpDate = rawCustDate.trim();
+            followUpGiven = true;
           }
         } else if (paymentStatus === 'NOT_PAID') {
-          if (rf.followUpMentioned !== false) {
-            const rawCustDate = rf.followUpDate || '';
-            if (typeof rawCustDate === 'string' && rawCustDate.trim()) {
-              customerFollowUpDate = rawCustDate.trim();
-            }
-          }
+          const resolved = resolveNotPaidFollowUp(rf.followUpMentioned, rf.followUpDate);
+          customerFollowUpDate = resolved.followUpDate;
+          followUpGiven = resolved.followUpGiven;
         } else if (!paymentStatus) {
           promisedAmount = rf.promisedAmount !== undefined ? rf.promisedAmount : null;
           const rawLegacyDate = rf.followUpDate || rf.promisedPaymentDate || rf.nextVisitDate || '';
           if (typeof rawLegacyDate === 'string' && rawLegacyDate.trim()) {
             customerFollowUpDate = rawLegacyDate.trim();
+            followUpGiven = true;
           }
         }
         submittedAt = rf.submittedAt || session.endTime || null;
@@ -192,6 +226,7 @@ function extractWeekDetails(assignment, staffMap, session, activeSession) {
     paymentStatus,
     amountPaid,
     customerFollowUpDate,
+    followUpGiven,
     agentFollowUpDate,
     promisedAmount,
     remarks,
@@ -369,6 +404,7 @@ exports.getRecoveryTaskStatus = async (req, res) => {
       paymentStatus: null,
       amountPaid: null,
       customerFollowUpDate: null,
+      followUpGiven: false,
       agentFollowUpDate: null,
       promisedAmount: null,
       remarks: null,
@@ -694,3 +730,6 @@ exports.downloadRecoveryTaskFormPdf = async (req, res) => {
     });
   }
 };
+
+exports.extractWeekDetails = extractWeekDetails;
+exports.resolveNotPaidFollowUp = resolveNotPaidFollowUp;

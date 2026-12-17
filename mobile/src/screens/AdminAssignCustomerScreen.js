@@ -16,6 +16,7 @@ import { adminApiGet, adminApiPost } from '../api';
 import { formatRs, formatShortDate } from '../utils/recoveryForm';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MSG_LOAN_CLOSED = 'This loan is closed. Agent assignment is not allowed.';
 
 function formatText(value) {
   if (value === null || value === undefined) return '-';
@@ -215,12 +216,16 @@ function WeekSection({ week, isLast }) {
               ) : week.paymentStatus === 'NOT_PAID' ? (
                 <>
                   <WeekRowLine iconName="wallet" text="Money not paid" />
-                  {week.customerFollowUpDate ? (
-                    <WeekRowLine
-                      iconName="calendar"
-                      text={`Follow-up date given by customer: ${formatDateValue(week.customerFollowUpDate)}`}
-                    />
-                  ) : null}
+                  <WeekRowLine
+                    iconName="calendar"
+                    text={
+                      week.followUpGiven !== false &&
+                      week.customerFollowUpDate &&
+                      formatDateValue(week.customerFollowUpDate) !== '-'
+                        ? `Follow-up Date: ${formatDateValue(week.customerFollowUpDate)}`
+                        : 'Follow-up Date: Not given by the customer.'
+                    }
+                  />
                 </>
               ) : null}
             </>
@@ -362,9 +367,14 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
   const branch = summary?.branch || loan?.branch || '';
   const timesAssigned = Number.isFinite(summary?.timesAssigned) ? summary.timesAssigned : 0;
   const customersMet = Number.isFinite(summary?.customersMet) ? summary.customersMet : 0;
-  const canAssign = summary?.canAssign === true;
-  const nextWeek = summary?.nextWeek || null;
-  const blockedReason = summary?.blockedReason || null;
+  const loanClosed =
+    summary?.loanClosed === true ||
+    (typeof loan?.loanStatus === 'string' && loan.loanStatus.trim().toLowerCase() === 'closed');
+  const canAssign = !loanClosed && summary?.canAssign === true;
+  const nextWeek = loanClosed ? null : (summary?.nextWeek || null);
+  const blockedReason = loanClosed
+    ? (summary?.blockedReason || MSG_LOAN_CLOSED)
+    : (summary?.blockedReason || null);
   const summaryWeeks =
     Array.isArray(summary?.weeks) && summary.weeks.length === 4
       ? summary.weeks
@@ -373,23 +383,9 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
           state: 'locked',
           assignmentStatus: null,
         }));
+  const assignedSummaryWeeks = summaryWeeks.filter((w) => w.state === 'assigned');
   const allFourAssigned =
     timesAssigned >= 4 || summaryWeeks.every((w) => w.state === 'assigned');
-  const unfinishedWeekNumber =
-    summaryWeeks.find((w) => w.state === 'assigned' && w.assignmentStatus !== 'Completed')?.week ||
-    null;
-
-  const handleAvailableWeekAction = () => {
-    if (!canAssign || submitting) return;
-    if (selectedAgent && selectedAgent._id) {
-      handleAssignCustomer();
-      return;
-    }
-    setDropdownOpen(true);
-    if (scrollViewRef.current && selectAgentY > 0) {
-      scrollViewRef.current.scrollTo({ y: selectAgentY, animated: true });
-    }
-  };
 
   const weeks =
     Array.isArray(statusData?.weeks) && statusData.weeks.length === 4
@@ -531,81 +527,145 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
             </View>
           </View>
 
-          {/* E2. Weekly Assignments (4-week assignment rule) */}
-          <View style={styles.card}>
-            <View style={styles.sectionHeader}>
-              <Ionicons name="calendar-outline" size={18} color="#2563EB" />
-              <Text style={styles.blueHeading}>Weekly assignments</Text>
-            </View>
-            <View style={styles.cardBody}>
-              {summaryWeeks.map((w, idx) => {
-                const isLast = idx === summaryWeeks.length - 1;
-                const isAssigned = w.state === 'assigned';
-                const isAvailable = w.state === 'available';
-                const lockPrevWeek = unfinishedWeekNumber || Math.max(1, w.week - 1);
-                const chipStyle =
-                  w.assignmentStatus === 'Completed'
-                    ? styles.statusChipCompleted
-                    : w.assignmentStatus === 'Active'
-                      ? styles.statusChipActive
-                      : styles.statusChipNotStarted;
-                const chipTextStyle =
-                  w.assignmentStatus === 'Completed'
-                    ? styles.statusChipTextCompleted
-                    : w.assignmentStatus === 'Active'
-                      ? styles.statusChipTextActive
-                      : styles.statusChipTextNotStarted;
+          {/* E2. Weekly Assignments (assigned weeks only) */}
+          {assignedSummaryWeeks.length > 0 ? (
+            <View style={styles.card}>
+              <View style={styles.sectionHeader}>
+                <Ionicons name="calendar-outline" size={18} color="#2563EB" />
+                <Text style={styles.blueHeading}>Weekly assignments</Text>
+              </View>
+              <View style={styles.cardBody}>
+                {assignedSummaryWeeks.map((w, idx) => {
+                  const isLast = idx === assignedSummaryWeeks.length - 1;
+                  const chipStyle =
+                    w.assignmentStatus === 'Completed'
+                      ? styles.statusChipCompleted
+                      : w.assignmentStatus === 'Active'
+                        ? styles.statusChipActive
+                        : styles.statusChipNotStarted;
+                  const chipTextStyle =
+                    w.assignmentStatus === 'Completed'
+                      ? styles.statusChipTextCompleted
+                      : w.assignmentStatus === 'Active'
+                        ? styles.statusChipTextActive
+                        : styles.statusChipTextNotStarted;
+                  const out = w.assignmentStatus === 'Completed' ? w.outcome : null;
 
-                return (
-                  <View
-                    key={`summary-week-${w.week}`}
-                    style={[styles.weeklyAssignRow, !isLast && styles.weeklyAssignRowBorder]}
-                  >
-                    <View style={styles.weeklyAssignLeft}>
-                      <Text style={styles.weeklyAssignTitle}>Week {w.week}</Text>
-                      {isAssigned ? (
-                        <Text style={styles.weeklyAssignMeta}>
-                          {formatAgentLabel({ name: w.agentName, employeeId: w.employeeId })}
-                        </Text>
-                      ) : !isAvailable ? (
-                        <Text style={styles.weeklyAssignLockReason}>
-                          Complete Week {lockPrevWeek} recovery first
-                        </Text>
-                      ) : null}
-                    </View>
+                  return (
+                    <View
+                      key={`summary-week-${w.week}`}
+                      style={[styles.weekBlock, !isLast && styles.weekBlockBorder]}
+                    >
+                      <View style={styles.weeklyAssignRow}>
+                        <View style={styles.weeklyAssignLeft}>
+                          <Text style={styles.weeklyAssignTitle}>Week {w.week}</Text>
+                          <Text style={styles.weeklyAssignMeta}>
+                            {formatAgentLabel({ name: w.agentName, employeeId: w.employeeId })}
+                          </Text>
+                        </View>
 
-                    <View style={styles.weeklyAssignRight}>
-                      {isAssigned ? (
-                        <>
+                        <View style={styles.weeklyAssignRight}>
                           <View style={[styles.statusChip, chipStyle]}>
                             <Text style={[styles.statusChipText, chipTextStyle]}>
                               {w.assignmentStatus || 'Not Yet Started'}
                             </Text>
                           </View>
-                          <View style={styles.disabledStateBadge}>
-                            <Text style={styles.disabledStateBadgeText}>Assigned</Text>
-                          </View>
-                        </>
-                      ) : isAvailable ? (
-                        <TouchableOpacity
-                          style={styles.assignWeekChipBtn}
-                          onPress={handleAvailableWeekAction}
-                          disabled={!canAssign || submitting}
-                          activeOpacity={0.8}
-                        >
-                          <Text style={styles.assignWeekChipBtnText}>Assign Week {w.week}</Text>
-                        </TouchableOpacity>
-                      ) : (
-                        <View style={styles.disabledStateBadge}>
-                          <Text style={styles.disabledStateBadgeText}>Locked</Text>
                         </View>
-                      )}
+                      </View>
+
+                      {out ? (
+                        <View style={[styles.weekBody, { marginTop: 6 }]}>
+                          {out.outcome === 'Met' ? (
+                            <>
+                              <WeekRowLine iconName="handshake" text="Customer was met" />
+                              {out.paymentStatus === 'FULLY_PAID' ? (
+                                <>
+                                  <WeekRowLine iconName="wallet" text="Fully paid" />
+                                  {out.amountPaid !== null && out.amountPaid !== undefined ? (
+                                    <WeekRowLine
+                                      iconName="currency-inr"
+                                      text={`Amount paid: ${formatAmountValue(out.amountPaid)}`}
+                                    />
+                                  ) : null}
+                                </>
+                              ) : out.paymentStatus === 'PARTIALLY_PAID' ? (
+                                <>
+                                  <WeekRowLine iconName="wallet" text="Partially paid" />
+                                  {out.amountPaid !== null && out.amountPaid !== undefined ? (
+                                    <WeekRowLine
+                                      iconName="currency-inr"
+                                      text={`Amount paid: ${formatAmountValue(out.amountPaid)}`}
+                                    />
+                                  ) : null}
+                                  {out.customerFollowUpDate ? (
+                                    <WeekRowLine
+                                      iconName="calendar"
+                                      text={`Follow-up date given by customer: ${formatDateValue(out.customerFollowUpDate)}`}
+                                    />
+                                  ) : null}
+                                  {out.promisedAmount !== null && out.promisedAmount !== undefined ? (
+                                    <WeekRowLine
+                                      iconName="currency-inr"
+                                      text={`Promised amount: ${formatAmountValue(out.promisedAmount)}`}
+                                    />
+                                  ) : null}
+                                </>
+                              ) : out.paymentStatus === 'NOT_PAID' ? (
+                                <>
+                                  <WeekRowLine iconName="wallet" text="Money not paid" />
+                                  <WeekRowLine
+                                    iconName="calendar"
+                                    text={
+                                      out.followUpGiven !== false &&
+                                      out.customerFollowUpDate &&
+                                      formatDateValue(out.customerFollowUpDate) !== '-'
+                                        ? `Follow-up Date: ${formatDateValue(out.customerFollowUpDate)}`
+                                        : 'Follow-up Date: Not given by the customer.'
+                                    }
+                                  />
+                                </>
+                              ) : (
+                                <>
+                                  {out.amountPaid !== null && out.amountPaid !== undefined ? (
+                                    <WeekRowLine
+                                      iconName="currency-inr"
+                                      text={`Amount paid: ${formatAmountValue(out.amountPaid)}`}
+                                    />
+                                  ) : null}
+                                  {out.customerFollowUpDate ? (
+                                    <WeekRowLine
+                                      iconName="calendar"
+                                      text={`Follow-up date: ${formatDateValue(out.customerFollowUpDate)}`}
+                                    />
+                                  ) : null}
+                                  {out.promisedAmount !== null && out.promisedAmount !== undefined ? (
+                                    <WeekRowLine
+                                      iconName="currency-inr"
+                                      text={`Promised amount: ${formatAmountValue(out.promisedAmount)}`}
+                                    />
+                                  ) : null}
+                                </>
+                              )}
+                            </>
+                          ) : out.outcome === 'Not Met' ? (
+                            <>
+                              <WeekRowLine iconName="handshake" text="Customer was not met" />
+                              {out.agentFollowUpDate ? (
+                                <WeekRowLine
+                                  iconName="calendar"
+                                  text={`Follow-up date given by agent: ${formatDateValue(out.agentFollowUpDate)}`}
+                                />
+                              ) : null}
+                            </>
+                          ) : null}
+                        </View>
+                      ) : null}
                     </View>
-                  </View>
-                );
-              })}
+                  );
+                })}
+              </View>
             </View>
-          </View>
+          ) : null}
 
           {/* F. Select Agent – Same Screen (Blue accent) */}
           <View
@@ -617,14 +677,14 @@ export default function AdminAssignCustomerScreen({ navigation, route }) {
               <Text style={styles.blueHeading}>Select Agent</Text>
             </View>
 
-            {allFourAssigned ? (
+            {allFourAssigned && !loanClosed ? (
               <View style={styles.limitBox}>
                 <Ionicons name="checkmark-done-circle-outline" size={24} color="#16A34A" style={{ marginRight: 8 }} />
                 <Text style={styles.limitText}>
                   All four weekly assignments are done
                 </Text>
               </View>
-            ) : agents.length === 0 ? (
+            ) : agents.length === 0 && !loanClosed ? (
               <View style={styles.emptyAgentsBox}>
                 <Ionicons name="people-outline" size={24} color="#64748B" />
                 <Text style={styles.emptyAgentsText}>

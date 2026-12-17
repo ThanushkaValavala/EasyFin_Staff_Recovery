@@ -215,12 +215,16 @@ function WeekSection({ week, isLast }) {
               ) : week.paymentStatus === 'NOT_PAID' ? (
                 <>
                   <WeekRowLine iconName="wallet" text="Money not paid" />
-                  {week.customerFollowUpDate ? (
-                    <WeekRowLine
-                      iconName="calendar"
-                      text={`Follow-up date given by customer: ${formatDateValue(week.customerFollowUpDate)}`}
-                    />
-                  ) : null}
+                  <WeekRowLine
+                    iconName="calendar"
+                    text={
+                      week.followUpGiven !== false &&
+                      week.customerFollowUpDate &&
+                      formatDateValue(week.customerFollowUpDate) !== '-'
+                        ? `Follow-up Date: ${formatDateValue(week.customerFollowUpDate)}`
+                        : 'Follow-up Date: Not given by the customer.'
+                    }
+                  />
                 </>
               ) : (
                 <>

@@ -4,7 +4,11 @@ const {
   getIstDateKey,
   shiftDateKey,
 } = require('../utils/adminReportsHelper');
-const { computeWeeklyAssignmentState } = require('../controllers/adminAssignTasksController');
+const {
+  computeWeeklyAssignmentState,
+  isLoanClosed,
+  MSG_LOAN_CLOSED,
+} = require('../controllers/adminAssignTasksController');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const VALID_ADMIN_FILTERS = new Set(['all', 'overdue', 'today', 'week']);
@@ -124,7 +128,14 @@ function sessionMatchesAgent(session, agentId) {
   return aId === target || sId === target;
 }
 
-function buildAdminAssignState(assignments) {
+function buildAdminAssignState(assignments, loan = null) {
+  if (isLoanClosed(loan)) {
+    return {
+      canAssign: false,
+      nextWeek: null,
+      blockedReason: MSG_LOAN_CLOSED,
+    };
+  }
   const state = computeWeeklyAssignmentState(assignments || []);
   if (state.canAssign) {
     return {
@@ -240,7 +251,7 @@ async function getAdminFollowUps(models, { filter = 'all', agentId = null, summa
 
   const candidateLoanIds = Array.from(latestByLoanId.keys());
   const loans = await AdminCustomerLoan.find({ _id: { $in: candidateLoanIds } })
-    .select('_id name memberId')
+    .select('_id name memberId loanStatus')
     .lean();
   const loanById = new Map(loans.map((l) => [String(l._id), l]));
 
@@ -328,7 +339,7 @@ async function getAdminFollowUps(models, { filter = 'all', agentId = null, summa
     if (filter === 'week' && !bucket.isThisWeek) continue;
 
     const loanAssignments = assignmentsByLoanId.get(loanIdStr) || [];
-    const assign = buildAdminAssignState(loanAssignments);
+    const assign = buildAdminAssignState(loanAssignments, loan);
 
     const item = {
       loanId: String(loan._id),

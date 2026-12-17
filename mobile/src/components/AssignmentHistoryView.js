@@ -189,7 +189,13 @@ function CustomerCard({ item, sectionKey }) {
             {showPaidAmount ? (
               <Text style={styles.paidAmountText}>Paid: {formatRs(Number(item.amountPaid))}</Text>
             ) : null}
-            {followUpFormatted && followUpFormatted !== '-' ? (
+            {item.paymentStatus === 'NOT_PAID' ? (
+              <Text style={styles.followUpDateText}>
+                {item.followUpGiven !== false && followUpFormatted && followUpFormatted !== '-'
+                  ? `Follow-up Date: ${followUpFormatted}`
+                  : 'Follow-up Date: Not given by the customer.'}
+              </Text>
+            ) : followUpFormatted && followUpFormatted !== '-' ? (
               <Text style={styles.followUpDateText}>Follow-up: {followUpFormatted}</Text>
             ) : null}
           </View>
@@ -280,7 +286,7 @@ export default function AssignmentHistoryView({
     if (selectedFilter === 'Ongoing') return ['ongoing'];
     if (selectedFilter === 'Completed') return ['completed'];
     if (selectedFilter === 'Not Completed') return ['follow_up', 'not_yet_recovered'];
-    return ['ongoing', 'completed', 'follow_up', 'not_yet_recovered'];
+    return ['ongoing', 'follow_up', 'completed', 'not_yet_recovered'];
   }, [selectedFilter]);
 
   return (

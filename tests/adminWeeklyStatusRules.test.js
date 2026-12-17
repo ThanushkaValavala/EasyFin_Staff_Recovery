@@ -185,6 +185,7 @@ describe('Weekly Status Summary rules (GET /api/v1/admin/recovery-tasks/:id/stat
         endTime: new Date('2026-12-05T10:00:00.000Z'),
         recoveryForm: {
           paymentStatus: 'NOT_PAID',
+          followUpMentioned: true,
           followUpDate: '2026-12-18',
         },
       },

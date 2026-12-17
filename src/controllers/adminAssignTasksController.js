@@ -1,9 +1,16 @@
 const mongoose = require('mongoose');
+const { extractWeekDetails, resolveNotPaidFollowUp } = require('./adminRecoveryTasksController');
 
 const MAX_WEEKLY_ASSIGNMENTS = 4;
 const ASSIGN_LOCK_TTL_MS = 15000;
 const MSG_MAX_ASSIGNMENTS = 'Maximum of four weekly assignments reached for this customer';
 const MSG_UNFINISHED_PREVIOUS = 'Complete the previous recovery before assigning the next week';
+const MSG_LOAN_CLOSED = 'This loan is closed. Agent assignment is not allowed.';
+
+function isLoanClosed(loan) {
+  if (!loan || typeof loan.loanStatus !== 'string') return false;
+  return loan.loanStatus.trim().toLowerCase() === 'closed';
+}
 
 function isValidObjectId(id) {
   return Boolean(
@@ -243,6 +250,7 @@ exports.listAllAssignHistory = async (req, res) => {
       let amountPaid = null;
       let promisedAmount = null;
       let followUpDate = null;
+      let followUpGiven = false;
 
       if (r.status === 'Completed' || completedSess) {
         const rf =
@@ -283,19 +291,18 @@ exports.listAllAssignHistory = async (req, res) => {
             const rawCustDate = rf.promisedPaymentDate || '';
             if (typeof rawCustDate === 'string' && rawCustDate.trim()) {
               followUpDate = rawCustDate.trim();
+              followUpGiven = true;
             }
           } else if (paymentStatus === 'NOT_PAID' && rf) {
             amountPaid = 0;
-            if (rf.followUpMentioned === true) {
-              const rawCustDate = rf.followUpDate || '';
-              if (typeof rawCustDate === 'string' && rawCustDate.trim()) {
-                followUpDate = rawCustDate.trim();
-              }
-            }
+            const resolved = resolveNotPaidFollowUp(rf.followUpMentioned, rf.followUpDate);
+            followUpDate = resolved.followUpDate;
+            followUpGiven = resolved.followUpGiven;
           } else if (outcome === 'Not Met' && completedSess) {
             const rawFollowUp = completedSess.nextFollowUpDate;
             if (typeof rawFollowUp === 'string' && rawFollowUp.trim()) {
               followUpDate = rawFollowUp.trim();
+              followUpGiven = true;
             }
           }
         }
@@ -331,6 +338,7 @@ exports.listAllAssignHistory = async (req, res) => {
         amountPaid,
         promisedAmount,
         followUpDate,
+        followUpGiven,
       };
     });
 
@@ -360,6 +368,7 @@ exports.listAllAssignHistory = async (req, res) => {
         amountPaid: null,
         promisedAmount: null,
         followUpDate: null,
+        followUpGiven: false,
       }));
 
     return res.status(200).json({
@@ -390,7 +399,7 @@ exports.getAssignSummary = async (req, res) => {
       });
     }
 
-    const { AdminCustomerLoan, AdminTaskAssignment } = req.models || {};
+    const { AdminCustomerLoan, AdminTaskAssignment, RecoverySession, Staff } = req.models || {};
     if (!AdminCustomerLoan || !AdminTaskAssignment) {
       return res.status(503).json({
         success: false,
@@ -399,7 +408,7 @@ exports.getAssignSummary = async (req, res) => {
     }
 
     const loan = await AdminCustomerLoan.findById(loanId)
-      .select('_id name memberId mobileNo location')
+      .select('_id name memberId mobileNo location loanStatus')
       .lean();
 
     if (!loan) {
@@ -410,7 +419,7 @@ exports.getAssignSummary = async (req, res) => {
     }
 
     const assignments = await AdminTaskAssignment.find({ loanRef: loan._id })
-      .select('staffName employeeId weekNumber status metSessionIds createdAt')
+      .select('_id staffId staffName employeeId staffPhone weekNumber status metSessionIds createdAt')
       .sort({ createdAt: 1, _id: 1 })
       .lean();
 
@@ -418,10 +427,105 @@ exports.getAssignSummary = async (req, res) => {
       timesAssigned,
       customersMet,
       weeks,
-      canAssign,
-      nextWeek,
-      blockedReason,
+      canAssign: baseCanAssign,
+      nextWeek: baseNextWeek,
+      blockedReason: baseBlockedReason,
     } = computeWeeklyAssignmentState(assignments);
+
+    const loanClosed = isLoanClosed(loan);
+    const canAssign = loanClosed ? false : baseCanAssign;
+    const nextWeek = loanClosed ? null : baseNextWeek;
+    const blockedReason = loanClosed ? MSG_LOAN_CLOSED : baseBlockedReason;
+
+    // Map each assigned week slot back to its assignment so completed weeks get their own session outcome
+    const orderedAssignments = orderAssignmentsChronologically(assignments);
+    const weekSlots = new Map();
+    const unslotted = [];
+    for (const a of orderedAssignments) {
+      const wn = Number(a.weekNumber);
+      if (Number.isInteger(wn) && wn >= 1 && wn <= MAX_WEEKLY_ASSIGNMENTS && !weekSlots.has(wn)) {
+        weekSlots.set(wn, a);
+      } else {
+        unslotted.push(a);
+      }
+    }
+    for (const a of unslotted) {
+      for (let w = 1; w <= MAX_WEEKLY_ASSIGNMENTS; w += 1) {
+        if (!weekSlots.has(w)) {
+          weekSlots.set(w, a);
+          break;
+        }
+      }
+    }
+
+    const completedAssignments = [];
+    for (const w of weeks) {
+      if (w.state === 'assigned' && w.assignmentStatus === 'Completed') {
+        const asg = weekSlots.get(w.week);
+        if (asg) completedAssignments.push({ weekObj: w, asg });
+      }
+    }
+
+    if (completedAssignments.length > 0) {
+      const completedAsgIds = completedAssignments.map((item) => item.asg._id);
+      const staffIds = Array.from(
+        new Set(
+          completedAssignments
+            .map((item) => (item.asg.staffId ? String(item.asg.staffId) : ''))
+            .filter(Boolean)
+        )
+      );
+
+      const staffMap = new Map();
+      const sessionByAssignmentId = new Map();
+      const activeSessionByAssignmentId = new Map();
+
+      const [staffDocs, sessions] = await Promise.all([
+        Staff && staffIds.length > 0
+          ? Staff.find({ _id: { $in: staffIds } }).select('_id name employeeId phone').lean()
+          : Promise.resolve([]),
+        RecoverySession && completedAsgIds.length > 0
+          ? RecoverySession.find({
+              adminAssignmentId: { $in: completedAsgIds },
+              status: { $in: ['COMPLETED', 'ACTIVE'] },
+            })
+              .sort({ endTime: -1, updatedAt: -1, createdAt: -1 })
+              .select('adminAssignmentId status visitRemarks notMetReason customerMet recoveryForm nextFollowUpDate endTime')
+              .lean()
+          : Promise.resolve([]),
+      ]);
+
+      for (const s of staffDocs) {
+        staffMap.set(String(s._id), s);
+      }
+      for (const sess of sessions) {
+        const key = sess.adminAssignmentId ? String(sess.adminAssignmentId) : '';
+        if (!key) continue;
+        if (sess.status === 'COMPLETED' && !sessionByAssignmentId.has(key)) {
+          sessionByAssignmentId.set(key, sess);
+        } else if (sess.status === 'ACTIVE' && !activeSessionByAssignmentId.has(key)) {
+          activeSessionByAssignmentId.set(key, sess);
+        }
+      }
+
+      for (const { weekObj, asg } of completedAssignments) {
+        const sess = sessionByAssignmentId.get(String(asg._id)) || null;
+        const activeSess = activeSessionByAssignmentId.get(String(asg._id)) || null;
+        const details = extractWeekDetails(asg, staffMap, sess, activeSess);
+        weekObj.outcome = {
+          outcome: details.outcome,
+          paymentStatus: details.paymentStatus,
+          amountPaid: details.amountPaid,
+          customerFollowUpDate: details.customerFollowUpDate,
+          followUpGiven: details.followUpGiven,
+          agentFollowUpDate: details.agentFollowUpDate,
+          promisedAmount: details.promisedAmount,
+          remarks: details.remarks,
+          submittedAt: details.submittedAt,
+          formAvailable: details.formAvailable,
+        };
+      }
+    }
 
     return res.status(200).json({
       success: true,
@@ -431,8 +535,10 @@ exports.getAssignSummary = async (req, res) => {
         memberId: loan.memberId || '',
         mobileNo: loan.mobileNo || '',
         location: loan.location || '',
+        loanStatus: loan.loanStatus || '',
       },
       branch: req.branch,
+      loanClosed,
       timesAssigned,
       customersMet,
       weeks,
@@ -562,15 +668,21 @@ exports.assignTask = async (req, res) => {
         ],
       },
       { $set: { assignLockUntil: lockExpiry } },
-      { new: true, select: '_id memberId' }
+      { new: true, select: '_id memberId loanStatus' }
     ).lean();
 
     if (!loan) {
-      const loanExists = await AdminCustomerLoan.exists({ _id: loanId });
-      if (!loanExists) {
+      const existingLoan = await AdminCustomerLoan.findById(loanId).select('_id loanStatus').lean();
+      if (!existingLoan) {
         return res.status(404).json({
           success: false,
           message: 'Customer loan not found.',
+        });
+      }
+      if (isLoanClosed(existingLoan)) {
+        return res.status(409).json({
+          success: false,
+          message: MSG_LOAN_CLOSED,
         });
       }
       const currentCount = await AdminTaskAssignment.countDocuments({ loanRef: loanId });
@@ -581,6 +693,13 @@ exports.assignTask = async (req, res) => {
     }
 
     try {
+      if (isLoanClosed(loan)) {
+        return res.status(409).json({
+          success: false,
+          message: MSG_LOAN_CLOSED,
+        });
+      }
+
       const staff = await Staff.findOne({ _id: staffId, isActive: true, role: 'field_officer' })
         .select('_id name employeeId phone')
         .lean();
@@ -719,3 +838,5 @@ exports.getAssignHistory = async (req, res) => {
 };
 
 exports.computeWeeklyAssignmentState = computeWeeklyAssignmentState;
+exports.isLoanClosed = isLoanClosed;
+exports.MSG_LOAN_CLOSED = MSG_LOAN_CLOSED;
