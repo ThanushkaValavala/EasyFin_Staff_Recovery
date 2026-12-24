@@ -97,7 +97,7 @@ export default function EntryScreen({ navigation }) {
             <Ionicons name="business" size={32} color="#1E40AF" />
           </View>
           <View style={styles.roleTextWrap}>
-            <Text style={styles.roleTitle}>ADMIN</Text>
+            <Text style={styles.roleTitle}>RECOVERY HEAD</Text>
             <Text style={styles.roleSub}>Branch administration portal</Text>
           </View>
           <Ionicons name="chevron-forward" size={24} color="#1E40AF" />

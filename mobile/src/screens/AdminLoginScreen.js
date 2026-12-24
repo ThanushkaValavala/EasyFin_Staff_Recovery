@@ -103,7 +103,7 @@ export default function AdminLoginScreen({ navigation }) {
             <Text style={styles.title}>EasyFin Recovery</Text>
             <View style={styles.subtitleRow}>
               <View style={styles.subtitleLine} />
-              <Text style={styles.subtitle}>Admin Portal</Text>
+              <Text style={styles.subtitle}>Recovery Head Portal</Text>
               <View style={styles.subtitleLine} />
             </View>
           </View>
@@ -111,9 +111,9 @@ export default function AdminLoginScreen({ navigation }) {
           <View style={styles.welcomeCard}>
             <Ionicons name="business-outline" size={22} color="#1E40AF" style={{ marginRight: 10 }} />
             <View style={{ flex: 1 }}>
-              <Text style={styles.welcomeTitle}>Admin Sign In</Text>
+              <Text style={styles.welcomeTitle}>Recovery Head Sign In</Text>
               <Text style={styles.welcomeSub}>
-                Select your branch and sign in with your admin credentials.
+                Select your branch and sign in with your Recovery Head credentials.
               </Text>
             </View>
           </View>

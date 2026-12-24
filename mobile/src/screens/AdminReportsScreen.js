@@ -519,7 +519,7 @@ export default function AdminReportsScreen({ navigation }) {
           style={styles.backBtn}
           onPress={() => navigation.goBack()}
           activeOpacity={0.75}
-          accessibilityLabel="Back to admin dashboard"
+          accessibilityLabel="Back to Recovery Head dashboard"
         >
           <Ionicons name="arrow-back" size={20} color="#FFFFFF" />
         </TouchableOpacity>

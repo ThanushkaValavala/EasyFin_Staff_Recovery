@@ -102,7 +102,7 @@ export default function AdminRecoveryRegisterScreen({ navigation }) {
           style={styles.backBtn}
           onPress={() => navigation.goBack()}
           activeOpacity={0.75}
-          accessibilityLabel="Back to Admin Dashboard"
+          accessibilityLabel="Back to Recovery Head Dashboard"
         >
           <Ionicons name="arrow-back" size={22} color="#0F172A" />
         </TouchableOpacity>

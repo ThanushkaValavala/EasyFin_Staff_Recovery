@@ -80,7 +80,7 @@ export default function AdminDashboardScreen({ navigation }) {
       {/* Header */}
       <View style={styles.headerRow}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.portalLabel}>ADMIN PORTAL</Text>
+          <Text style={styles.portalLabel}>RECOVERY HEAD PORTAL</Text>
           <Text style={styles.branchName}>{admin?.branch || 'Branch'}</Text>
           {admin?.name ? <Text style={styles.adminSub}>{admin.name}</Text> : null}
         </View>
